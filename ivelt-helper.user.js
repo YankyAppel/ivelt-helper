@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ivelt Helper v2 for Safari / Tampermonkey
 // @namespace    https://github.com/YankyAppel/ivelt-helper
-// @version      2.3.2
+// @version      2.3.3
 // @updateURL    https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @description  Port of chucem/ivelt-helper v2 (synced to 2.8.5) for Tampermonkey: keyboard shortcuts, quote/ping/copy/commentary buttons, quote-selection, who-liked, profile cards, drafts, spoiler polish + fold-back, frozen header, mobile search bar + link wizard + editor toolbar, PM mentions, compact quotes, editor undo, image resizer/paste, split notifications, multi-page print, media embed. Auto-updates from GitHub.
@@ -806,12 +806,10 @@
           if (resp) navBar.removeChild(resp);
         } catch (e) {}
       }
-      // phpBB's phone menu takes the post buttons once; rebuilt now that ours are in
-      const jq = getGlobal('jQuery') || getGlobal('$');
-      const parseDocument = getGlobal('parseDocument');
-      if (typeof parseDocument === 'function' && typeof jq === 'function') {
-        try { parseDocument(jq('body')); } catch (e) {}
-      }
+      // Upstream re-runs phpBB's parseDocument($('body')) to rebuild the ⋯ menus with our
+      // buttons inside. In the userscript that makes every post button collapse into "…"
+      // overflow triggers on iPad-width screens, so we leave the menus removed: the ⋯ li is
+      // dropped above and all buttons stay inline, the way the script always behaved.
     }
   }
 
