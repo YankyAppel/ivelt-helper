@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ivelt Helper v2 for Safari / Tampermonkey
 // @namespace    https://github.com/YankyAppel/ivelt-helper
-// @version      2.3.0
+// @version      2.3.1
 // @updateURL    https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @description  Port of chucem/ivelt-helper v2 (synced to 2.8.5) for Tampermonkey: keyboard shortcuts, quote/ping/copy/commentary buttons, quote-selection, who-liked, profile cards, drafts, spoiler polish + fold-back, frozen header, mobile search bar + link wizard + editor toolbar, PM mentions, compact quotes, editor undo, image resizer/paste, split notifications, multi-page print, media embed. Auto-updates from GitHub.
@@ -245,7 +245,8 @@
     return removeNestedQuotes(modified);
   }
 
-  function iveltNotify(message) {
+  let iveltNotifyTimer = null;
+  function iveltNotify(message, ms = 1500) {
     let fadeTarget = document.getElementById('ivelt-notify');
     if (!fadeTarget) {
       fadeTarget = document.createElement('div');
@@ -261,9 +262,11 @@
       const container = document.querySelector('#page-body') || document.body;
       container.insertBefore(fadeTarget, container.firstChild);
     }
+    // a message right after another one: its wait starts over, the first one's timer doesn't hide it early
+    clearTimeout(iveltNotifyTimer);
     fadeTarget.style.opacity = '1';
     fadeTarget.innerHTML = message;
-    setTimeout(() => { fadeTarget.style.opacity = '0'; }, 1500);
+    iveltNotifyTimer = setTimeout(() => { fadeTarget.style.opacity = '0'; }, ms);
   }
 
   // -- Settings div injected into page for sub-scripts -------------------------
@@ -1860,7 +1863,6 @@ function splitNotifications() {
     addGoogleSearch();
     embedMedia();
     pageEnhancements();
-    addPrintBtn();
     splitNotifications();
     sefariaLinker();
     hideUserName();
@@ -1886,7 +1888,6 @@ function splitNotifications() {
       addGoogleSearch();
       embedMedia();
       pageEnhancements();
-      addPrintBtn();
       splitNotifications();
     }, 250);
   });
@@ -5459,25 +5460,27 @@ html.ih-sticky-header .sticky-post {
     // Where ABBC3 itself loads the window from, next to posting.php / ucp.php
     const WIZARD_URL = location.pathname.replace(/[^/]*$/, '') + 'app.php/wizard/bbcode/url';
     const WAIT_MS = 10000;
+    // Tampermonkey's sandbox doesn't see the page's window: use unsafeWindow for page globals
+    const pgw = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
     // The words selected in the reply box when the window was opened: { textarea, start, end, text }
     let pending = null;
 
     function getTextarea() {
         try {
-            return document.forms[window.form_name].elements[window.text_name];
+            return document.forms[pgw.form_name].elements[pgw.text_name];
         } catch (e) {
             return null;
         }
     }
 
     function isTouch() {
-        return !!(window.phpbb && window.phpbb.isTouch);
+        return !!(pgw.phpbb && pgw.phpbb.isTouch);
     }
 
     function install() {
-        const original = window.bbspecial;
-        if (typeof original !== 'function' || typeof window.bbwizard !== 'function') return;
+        const original = pgw.bbspecial;
+        if (typeof original !== 'function' || typeof pgw.bbwizard !== 'function') return;
         if (original.ivhLinkButton || !document.getElementById('bbcode_wizard')) return;
 
         const wrapped = function (bbcode) {
@@ -5488,7 +5491,7 @@ html.ih-sticky-header .sticky-post {
             return original.apply(this, arguments);
         };
         wrapped.ivhLinkButton = true;
-        window.bbspecial = wrapped;
+        pgw.bbspecial = wrapped;
 
         // Before ABBC3's own handler: with selected words, put the link in their place ourselves
         // (ABBC3 would add it before them and keep them)
@@ -5502,7 +5505,7 @@ html.ih-sticky-header .sticky-post {
         const text = textarea.value.slice(start, end);
         pending = text ? { textarea, start, end, text } : null;
 
-        window.bbwizard(WIZARD_URL, 'url');
+        pgw.bbwizard(WIZARD_URL, 'url');
         whenLoaded((link, description) => {
             if (pending && !description.value) description.value = pending.text;
             link.focus();
