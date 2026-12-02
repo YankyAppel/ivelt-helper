@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Ivelt Helper v2 for Safari / Tampermonkey
 // @namespace    https://github.com/YankyAppel/ivelt-helper
-// @version      2.3.1
+// @version      2.3.2
 // @updateURL    https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @description  Port of chucem/ivelt-helper v2 (synced to 2.8.5) for Tampermonkey: keyboard shortcuts, quote/ping/copy/commentary buttons, quote-selection, who-liked, profile cards, drafts, spoiler polish + fold-back, frozen header, mobile search bar + link wizard + editor toolbar, PM mentions, compact quotes, editor undo, image resizer/paste, split notifications, multi-page print, media embed. Auto-updates from GitHub.
@@ -2668,7 +2668,32 @@ html.ih-sticky-header .sticky-post {
     }
 }
 
-/* the "+N" badge of the grouped notifications bell (js/splitNotifications.js) */
+/* The split notification bells (and the PM icon and the "+N" next to them) in one item of the
+   header, on one light background apart from the forum's other menus, and kept on one line so they
+   don't wrap apart on a phone (js/splitNotifications.js) */
+.nav-main > li.notif-group {
+    margin: 0 7px !important;
+    padding: 0 !important;
+}
+.nav-main .notif-group > ul {
+    display: flex;
+    /* in the order they had when each one floated left on its own (the header is right-to-left) */
+    flex-direction: row-reverse;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-radius: 6px;
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.nav-main .notif-group > ul > li {
+    float: none !important;
+    flex-shrink: 0;
+    margin: 0 !important;
+    padding: 1px 6px 0;
+    white-space: nowrap;
+    list-style: none;
+}
+/* the grey "+N": as tall as the other bells, its badge on the same line as their red ones */
 #more_unread_notifications { padding: 1px 6px 0 4px; }
 #more_unread_notifications > a { display: block; height: 21px; padding-top: 3px; }
 #more_unread_notifications .badge { top: 0; margin: 0; }
