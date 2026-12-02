@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Ivelt Helper v2 for Safari / Tampermonkey
 // @namespace    https://github.com/YankyAppel/ivelt-helper
-// @version      2.2.1
+// @version      2.3.0
 // @updateURL    https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
 // @downloadURL  https://raw.githubusercontent.com/YankyAppel/ivelt-helper/main/ivelt-helper.user.js
-// @description  Port of chucem/ivelt-helper v2 for Tampermonkey: keyboard shortcuts, quote/ping/copy/commentary buttons, quote-selection, who-liked, profile cards, drafts, spoiler polish, editor undo, image resizer/paste, split notifications, multi-page print, media embed. Auto-updates from GitHub.
+// @description  Port of chucem/ivelt-helper v2 (synced to 2.8.5) for Tampermonkey: keyboard shortcuts, quote/ping/copy/commentary buttons, quote-selection, who-liked, profile cards, drafts, spoiler polish + fold-back, frozen header, mobile search bar + link wizard + editor toolbar, PM mentions, compact quotes, editor undo, image resizer/paste, split notifications, multi-page print, media embed. Auto-updates from GitHub.
 // @author       Ivelt community
 // @match        *://*.ivelt.com/*
 // @match        *://*.yiddishworld.com/*
@@ -37,8 +37,16 @@
     getBrowserNotifications: false,
     alwaysCopyTopic: false,
     copyAttachments: true,
+    quoteSourceLink: 'topic',
     stickyPostButtons: false,
+    stickyHeader: false,
+    compactQuotesMobile: true,
     ShowMultiNotifs: false,
+    olderNotifsPlus: true,
+    splitQuotedNotifs: true,
+    splitLikedNotifs: true,
+    splitMentionedNotifs: true,
+    splitPmNotifs: true,
     cachedTopicMappingExpire: 3600,
     forceUpdateTopicMapCache: false,
     upDownArrowKeys: true,
@@ -147,6 +155,20 @@
     },
   };
 
+  // -- Page-settings helpers (upstream js/settingsReady.js) --------------------
+  // One of the settings on the page's #iveltHelperSettings element, with its real value
+  function iveltSetting(name) {
+    const el = document.getElementById('iveltHelperSettings');
+    try { return el ? JSON.parse(el.dataset.settings)[name] : undefined; } catch (e) { return undefined; }
+  }
+  // The settings element is added by refreshSettingsDiv once storage answers, which may be a
+  // moment after this script runs. Not every page is the forum (e.g. Cloudflare's check page).
+  function whenIveltSettingsReady(callback) {
+    if (!document.getElementById('page-body')) return;
+    if (document.getElementById('iveltHelperSettings')) callback();
+    else document.addEventListener('iveltHelperSettingsReady', callback, { once: true });
+  }
+
   // -- Globals from the page ---------------------------------------------------
   function getGlobal(name) {
     try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow[name] !== undefined) return unsafeWindow[name]; } catch (e) {}
@@ -168,32 +190,6 @@
     const div = document.createElement('div');
     div.innerHTML = str;
     return (div.textContent || div.innerText || '').replace(/\s{2,}/g, ' ').trim();
-  }
-
-  function simpleHtmlToBBCode(html) {
-    if (!html) return '';
-    let txt = html
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/p>\s*<p[^>]*>/gi, '\n')
-      .replace(/<p[^>]*>/gi, '').replace(/<\/p>/gi, '')
-      .replace(/<div[^>]*>/gi, '').replace(/<\/div>/gi, '\n')
-      .replace(/<cite[^>]*>([\s\S]*?)<\/cite>/gi, '')
-      .replace(/<blockquote[^>]*>/gi, '\n[quote]\n').replace(/<\/blockquote>/gi, '\n[/quote]\n')
-      .replace(/<img[^>]+class="postimage"[^>]+src="([^"]+)"[^>]*>/gi, '\n[img]$1[/img]\n')
-      .replace(/<img[^>]+src="([^"]+)"[^>]*>/gi, '\n[img]$1[/img]\n')
-      .replace(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, '[url=$1]$2[/url]')
-      .replace(/<strong[^>]*>([\s\S]*?)<\/strong>/gi, '[b]$1[/b]')
-      .replace(/<b[^>]*>([\s\S]*?)<\/b>/gi, '[b]$1[/b]')
-      .replace(/<em[^>]*>([\s\S]*?)<\/em>/gi, '[i]$1[/i]')
-      .replace(/<i[^>]*>([\s\S]*?)<\/i>/gi, '[i]$1[/i]')
-      .replace(/<u[^>]*>([\s\S]*?)<\/u>/gi, '[u]$1[/u]')
-      .replace(/<s[^>]*>([\s\S]*?)<\/s>/gi, '[s]$1[/s]')
-      .replace(/<span[^>]*>([\s\S]*?)<\/span>/gi, '$1')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-    return txt;
   }
 
   function insertText(text) {
@@ -281,19 +277,16 @@
       e.id = 'iveltHelperSettings';
       document.body.appendChild(e);
     }
-    e.setAttribute('data-background-sync', settings.backgroundSync);
-    e.setAttribute('data-background-sync-posts', settings.backgroundSyncPosts);
-    e.setAttribute('data-always-copy-topic', settings.alwaysCopyTopic);
-    e.setAttribute('data-copy-attachments', settings.copyAttachments);
-    e.setAttribute('data-cached-topic-mapping-expire', settings.cachedTopicMappingExpire);
-    e.setAttribute('data-force-update-topic-map-cache', settings.forceUpdateTopicMapCache);
-    e.setAttribute('data-sticky-post-buttons', settings.stickyPostButtons);
-    e.setAttribute('data-show-multi-notifs', settings.ShowMultiNotifs);
-    e.setAttribute('data-sefaria-linker', settings.sefariaLinker);
-    e.setAttribute('data-up-down-arrow-keys', settings.upDownArrowKeys);
-    e.setAttribute('data-copy-post-link', settings.copyPostLink);
-    e.setAttribute('data-editor-undo', settings.editorUndo);
-    e.setAttribute('data-print-show-likes', 'false');
+    // The settings the page-world scripts use, as JSON so they keep their real values
+    // (true, 3600, 'names'); one never set is left out
+    const PAGE_SETTINGS = ['alwaysCopyTopic', 'copyAttachments', 'cachedTopicMappingExpire',
+      'forceUpdateTopicMapCache', 'quoteSourceLink', 'ShowMultiNotifs', 'olderNotifsPlus',
+      'splitQuotedNotifs', 'splitLikedNotifs', 'splitMentionedNotifs', 'splitPmNotifs',
+      'printShowLikes', 'printLikesStyle', 'editorUndo'];
+    const pageSettings = {};
+    PAGE_SETTINGS.forEach(name => { if (settings[name] !== undefined) pageSettings[name] = settings[name]; });
+    e.dataset.settings = JSON.stringify(pageSettings);
+    document.dispatchEvent(new Event('iveltHelperSettingsReady'));
   }
 
   if (settings.forceUpdateTopicMapCache) {
@@ -330,8 +323,13 @@
   }
 
   document.addEventListener('keydown', function (e) {
+    // the browser's autofill (the sign-in page's saved password) sends a keydown that's no real key
+    if (!(e instanceof KeyboardEvent)) return;
     const isAltKey = e.altKey || e.getModifierState('AltGraph');
-    if (e.code === 'KeyA' && isAltKey) { e.preventDefault(); window.location.href = 'https://www.ivelt.com/forum/search.php?search_id=active_topics'; return; }
+    if (e.code === 'KeyA' && isAltKey) { e.preventDefault(); window.location.href = '/forum/search.php?search_id=active_topics'; return; }
+    // The forum's own Alt+H is the home page link's accesskey; checking the physical key works with
+    // any keyboard layout, and preventDefault keeps the accesskey from loading the page twice
+    if (e.code === 'KeyH' && isAltKey) { e.preventDefault(); window.location.href = '/forum/index.php'; return; }
     if (e.code === 'KeyV' && isAltKey && postInput) { e.preventDefault(); previewPost(); return; }
     if (e.code === 'KeyN' && isAltKey) { e.preventDefault(); toggleNotification(); return; }
     if (e.code === 'KeyM' && isAltKey) { e.preventDefault(); nextNotification(); return; }
@@ -364,9 +362,33 @@
   // -- Topic buttons (chucem fork) --------------------------------------------
   const CACHE_KEY = 'iveltHelper_topicMappingCache';
   const CACHE_TIME_KEY = 'iveltHelper_topicMappingLastFetchTime';
+  const CACHE_STARTED_KEY = 'iveltHelper_topicMappingDownloadStartedAt';
   const TOPIC_MAPPING_EXPIRE = (settings.cachedTopicMappingExpire || 3600) * 1000;
   const COPY_ATTACHMENTS = settings.copyAttachments === true;
   let topicMappingPromise = null;
+
+  // The click functions of the buttons below, by the number in their data-ih-action. Run from one
+  // listener on the page: when the buttons don't fit, phpBB copies them into the post's ⋯ menu, and
+  // a copy keeps its attributes but not a listener added to the button itself. It also keeps post
+  // data (an image address, a file name) out of onclick attributes, so nothing becomes code.
+  const buttonActions = [];
+  document.addEventListener('click', e => {
+    const a = e.target instanceof Element && e.target.closest('a[data-ih-action]');
+    const action = a && buttonActions[a.dataset.ihAction];
+    if (action) {
+      action.call(a, e);
+      // and closes the ⋯ menu it was clicked in, so it doesn't stay open over the post. After
+      // the click is done: closed during it, the forum's own handling of the click opens it again
+      const menu = a.closest('.dropdown-container.dropdown-visible');
+      if (menu) {
+        setTimeout(() => {
+          if (menu.classList.contains('dropdown-visible')) {
+            menu.querySelector(':scope > .dropdown-toggle')?.click();
+          }
+        });
+      }
+    }
+  }, true); // capture, before the forum's own menu handlers
 
   function createButton(reference, customClass, title, text, onclick, itext = '') {
     const li = document.createElement('li');
@@ -374,7 +396,15 @@
     const span = document.createElement('span');
     const i = document.createElement('i');
     a.setAttribute('href', reference || 'javascript:void(0);');
-    if (onclick) a.setAttribute('onclick', onclick);
+    // A function runs by the button's data-ih-action number. A string only for the forum's own
+    // onclick code (lastaddquote on the reply page)
+    if (typeof onclick === 'function') {
+      const action = String(buttonActions.length);
+      buttonActions.push(onclick);
+      a.dataset.ihAction = action;
+    } else if (onclick) {
+      a.setAttribute('onclick', onclick);
+    }
     a.setAttribute('class', 'button button-icon-only custom-btn');
     a.setAttribute('title', title);
     a.style.background = '#ebeadd';
@@ -396,11 +426,6 @@
     return null;
   }
 
-  function getUsername(post_id, prefix = 'p') {
-    const usernameElm = document.querySelector(`#${prefix}${post_id} .username`) || document.querySelector(`#${prefix}${post_id} .username-coloured`);
-    return usernameElm ? usernameElm.innerText : '';
-  }
-
   function getQuoteElm(btn) {
     const quoteButton = btn.querySelector('i.icon.fa-quote-left.fa-fw, i.icon.fa-quote-right.fa-fw, i.fa-quote-left, i.fa-quote-right');
     if (quoteButton && quoteButton.parentElement) return quoteButton.parentElement;
@@ -418,28 +443,49 @@
     if (sourceURL) sourceURL.style.background = '#ebeadd';
   }
 
-  function extractImageUrlsAndNames(contentElement) {
-    const images = contentElement.querySelectorAll('img.postimage');
-    return Array.from(images).map(img => ({ url: img.src, name: img.alt || '' }));
+  // The post's attached pictures: their alt is the file name. The ones placed in the text sit in
+  // .inline-attachment and the quoted text has them between [attachment] tags; the ones attached at
+  // the bottom sit in the .attachbox after .content, and the quoted text doesn't have them at all.
+  // Not [img] pictures, whose alt is just the word "בילד".
+  function extractImageUrlsAndNames(postElement) {
+    const images = postElement.querySelectorAll('.inline-attachment img.postimage, .attachbox img.postimage');
+    const imageUrls = [];
+    images.forEach(function (image) {
+      // a thumbnail (&t=1) links to the full picture
+      const link = image.closest('a[href*="download/file.php"]');
+      const url = /[?&]t=1\b/.test(image.src) && link ? link.href : image.src;
+      imageUrls.push({ url, name: image.alt, inline: !!image.closest('.inline-attachment') });
+    });
+    return imageUrls;
   }
 
   function replaceAttachmentsWithImgBBCode(text, imageData) {
     if (!COPY_ATTACHMENTS) return text;
-    try {
-      const data = JSON.parse(imageData);
-      data.forEach(image => {
-        if (image.name) {
-          const regex = new RegExp(image.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
-          text = text.replace(regex, `[img]${image.url}[/img]`);
-        }
-      });
-      text = text.replace(/\[attachment=\d+\]|\[\/attachment\]/g, '');
-    } catch (e) {}
-    return text;
+
+    // In the text's order, each [attachment=N]name[/attachment] becomes the next picture with that
+    // name, in the post's order. By name alone two pasted pictures, both "clipboard-image.jpg",
+    // would both come out as the first one. A file that isn't a picture keeps just its name.
+    const unused = imageData.filter(image => image.inline);
+    text = text.replace(/\[attachment=\d+\]([\s\S]*?)\[\/attachment\]/g, (tag, inner) => {
+      const name = inner.replace(/<!--.*?-->/g, '').trim();
+      const i = unused.findIndex(image => image.name === name);
+      return i === -1 ? name : `[img]${unused.splice(i, 1)[0].url}[/img]`;
+    });
+
+    // The pictures attached at the bottom go at the end of the quote, the way the post shows them
+    const bottom = imageData.filter(image => !image.inline).map(image => `[img]${image.url}[/img]`).join('\n');
+    if (!bottom) {
+      return text;
+    }
+    const end = text.lastIndexOf('[/quote]');
+    return end === -1
+      ? `${text.trimEnd()}\n${bottom}`
+      : `${text.slice(0, end).trimEnd()}\n${bottom}\n${text.slice(end)}`;
   }
 
   function getPostLink(postID) {
-    return `https://www.ivelt.com/forum/viewtopic.php?p=${postID}#p${postID}`;
+    // the address the user is on (ivelt.com or www.ivelt.com), where they're signed in
+    return `${location.origin}/forum/viewtopic.php?p=${postID}#p${postID}`;
   }
 
   function getPostDetails(post_id, prefix = 'p') {
@@ -452,11 +498,11 @@
     if (postTimestampElm) {
       postTime = Date.parse(postTimestampElm.dateTime) / 1000;
     } else {
-      try {
-        const tsExtractor = document.querySelector(`#${prefix}${post_id} [href='#postingbox']`).getAttribute('onclick');
-        const match = tsExtractor.match(/time:(\d+)/);
-        if (match) postTime = parseInt(match[1], 10);
-      } catch (e) {}
+      // the reply page's topic review has no <time>, the forum's addquote(... {time:N,user_id:N})
+      // onclick has it
+      const tsLink = document.querySelector(`#${prefix}${post_id} [href='#postingbox']`);
+      const tsMatch = tsLink && (tsLink.getAttribute('onclick') || '').match('(?<=time:)(.*)(?=,user)');
+      postTime = tsMatch ? tsMatch[0] : undefined;
     }
     return { username, id: userId, time: postTime };
   }
@@ -486,121 +532,160 @@
     } else if (divArea.firstChild && divArea.firstChild.nodeValue) {
       theSelection = divArea.firstChild.nodeValue;
     }
-    if (theSelection) insertText('[quote="' + username + '"]'+ removeNestedQuotes(theSelection) + '[/quote]');
+    if (theSelection) insertText('[quote="' + username + '"]' + removeNestedQuotes(theSelection) + '[/quote]');
   }
 
+  // The post's text from its quote (or PM reply) page. Fails with "cloudflare" when Cloudflare
+  // sent its check page instead, which it sometimes does for a page fetched in the background.
   function fetchMsgText(url) {
     return fetch(url, { credentials: 'same-origin' })
-      .then(r => r.text())
-      .then(html => {
+      .then(response => response.text().then(data => {
         const parser = new DOMParser();
-        const doc = parser.parseFromString(html, 'text/html');
-        const box = doc.querySelector('#message-box #message');
-        return box ? box.innerText : '';
-      });
+        const doc = parser.parseFromString(data, 'text/html');
+        const message = doc.querySelector('#message-box #message');
+        if (message) return message.innerText;
+        const cloudflare = response.headers.get('cf-mitigated') === 'challenge' || /Just a moment/i.test(doc.title);
+        throw new Error(cloudflare ? 'cloudflare' : 'no message');
+      }));
+  }
+
+  function fetchFailedMessage(error) {
+    // Cloudflare lets it through once its check is passed in a normal tab
+    return error && error.message === 'cloudflare'
+      ? 'Cloudflare האט אפגעשטעלט. עפן איינמאל דעם ציטיר בלאט פון דער תגובה, און פרוביר נאכאמאל'
+      : 'קען נישט ברענגען די תגובה, פרוביר נאכאמאל';
+  }
+
+  // The link to the quoted post, as chosen in the settings (quoteSourceLink): a "קעפל: <topic>"
+  // line above the quote, the way the forum's own private-message quote page writes it, a "מקור"
+  // link below it, both, or none. Not on a private message, which has no topic.
+  function withTopicLink(text, postID) {
+    const choice = settings.quoteSourceLink;
+    const topicLine = /^\s*\[url=[^\]]*\]קעפל:[^\n]*?\[\/url\]\s*/;
+    const forumLine = text.match(topicLine);
+    text = text.replace(topicLine, '');
+
+    const title = document.querySelector('.topic-title a')?.textContent.trim();
+    if (!title) {
+      // nothing to build our own links from: keep what the forum wrote
+      return (forumLine ? forumLine[0] : '') + text;
+    }
+    const link = getPostLink(postID);
+    const above = choice === 'source' || choice === 'none' ? '' :
+      (forumLine ? forumLine[0].trim() : `[url=${link}]קעפל: ${title}[/url]`) + '\n\n';
+    const below = choice === 'source' || choice === 'both' ? ` [url=${link}]מקור[/url]` : '';
+    return above + (below ? text.trimEnd() + below + '\n' : text);
   }
 
   function copyQuote(url, post_id, imageData) {
-    const post_url = getPostLink(post_id);
     fetchMsgText(url).then(res => {
-      res = replaceAttachmentsWithImgBBCode(res, imageData);
-      if (url.toString().includes('posting.php')) {
-        res = `${res} [url=${post_url}]מקור[/url]`;
-      }
-      navigator.clipboard.writeText(res).then(() => iveltNotify('קאפירט צום קליפבאורד'));
-    });
-  }
-
-  function copyQuoteParse(post_id) {
-    const content = document.querySelector(`#post_content${post_id} .content`);
-    if (!content) return;
-    const post_url = getPostLink(post_id);
-    const username = getUsername(post_id);
-    let html = content.innerHTML.replace(/\.\/download/g, 'https://www.ivelt.com/forum/download');
-    const bbcode = simpleHtmlToBBCode(html);
-    navigator.clipboard.writeText(`[quote="${username}"]${bbcode}[/quote] [url=${post_url}]מקור[/url]`)
-      .then(() => iveltNotify('קאפירט צום קליפבאורד'));
+      res = withTopicLink(replaceAttachmentsWithImgBBCode(res, imageData), post_id);
+      return navigator.clipboard.writeText(res).then(
+        () => iveltNotify('קאפירט צום קליפבאורד'),
+        () => iveltNotify('קען נישט קאפירן צום קליפבאורד, פרוביר נאכאמאל', 5000)
+      );
+    }).catch(e => iveltNotify(fetchFailedMessage(e), 5000));
   }
 
   function addCopyQuoteButton(btn, postID, imageData) {
+    // the post's text comes from its quote (or PM reply) page, so a post without one gets no button
     const sourceURL = getPMHref(postID) || getQuoteElm(btn);
+    if (!sourceURL) return;
+    const href = sourceURL.getAttribute('href');
     addSimpleButton(btn, null, 'fa-copy', 'ציטיר אין אנדערע אשכול', 'ציטיר אין אנדערע אשכול',
-      sourceURL ? `copyQuote("${sourceURL.getAttribute('href')}", "${postID}", '${JSON.stringify(imageData)}')` : `copyQuoteParse("${postID}")`);
+      () => copyQuote(href, postID, imageData));
+  }
+
+  // A private message to the writer with the post quoted: the link from the profile's contact menu
+  // (פארבינד זיך), which a phone doesn't show. Only on a phone, see the styles
+  function addPMQuoteButton(btn, postID) {
+    const pmLink = getPMHref(postID);
+    if (!pmLink) return;
+    const button = createButton(pmLink.getAttribute('href'), 'fa-envelope', 'שיק א פריוואטע מעסעדזש מיט א ציטאט פון דער תגובה', 'פריוואטע מעסעדזש מיט א ציטאט');
+    button.li.classList.add('ih-pm-quote');
+    const quoteLi = getQuoteElm(btn)?.parentElement;
+    if (quoteLi) quoteLi.parentNode.insertBefore(button.li, quoteLi.nextSibling);
   }
 
   function addQuoteLastButton(btn, isPosting) {
     const quoteElm = getQuoteElm(btn);
     if (!quoteElm) return;
     const href = quoteElm.getAttribute('href');
+    // on the reply page this reuses the forum's own addquote(...) onclick as lastaddquote(...)
     addSimpleButton(btn, `${href}&last=true`, 'fa-quote-left last', 'ציטיר בלויז די לעצטע תגובה', 'ציטיר לעצטע',
       isPosting ? `last${quoteElm.getAttribute('onclick')}` : null, '1');
   }
 
-  function addDefaultPage() {
-    if (document.getElementById('kf-app-default-page')) return false;
-    const li = document.createElement('li');
-    const a = document.createElement('a');
-    li.appendChild(a);
-    li.className = 'rightside';
-    li.id = 'kf-app-default-page';
-    a.setAttribute('onclick', 'saveDefaultPage()');
-    a.innerText = 'מאך די בלאט די דיפאולט בלאט';
-    const pagination = document.querySelector('#nav-footer');
-    if (pagination) {
-      pagination.insertBefore(li, pagination.firstChild);
-      return true;
+  // the saved list, or null when there's none or it's damaged (so a bad copy can't stop the post buttons)
+  function parseSavedTopicMapping(saved) {
+    try {
+      const mappings = saved ? JSON.parse(saved) : null;
+      return mappings && typeof mappings === 'object' ? mappings : null;
+    } catch (e) {
+      return null;
     }
-    return false;
+  }
+
+  // fetch the list from Google Sheets and save it, with the time. The forum's CSP blocks the page
+  // from reaching Google, so it goes through GM_xmlhttpRequest
+  function downloadTopicMapping(now) {
+    const url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS8-2oWC0g995y_fNyR4scrXBEimeYpI5Hm0TPqt1IyvVqEdVUDKYw2n7Z6A2d1DDj3Ef6ofpwe2s3T/pub?gid=986512672&single=true&output=csv';
+    return (async () => {
+      let csvText = '';
+      if (typeof GM_xmlhttpRequest === 'function') {
+        csvText = await new Promise((resolve, reject) => {
+          GM_xmlhttpRequest({ method: 'GET', url, onload: res => resolve(res.responseText), onerror: () => reject(new Error('GM_xmlhttpRequest failed')) });
+        });
+      } else if (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function') {
+        csvText = await new Promise((resolve, reject) => {
+          GM.xmlHttpRequest({ method: 'GET', url, onload: res => resolve(res.responseText), onerror: () => reject(new Error('GM.xmlHttpRequest failed')) });
+        });
+      } else {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(response.statusText);
+        csvText = await response.text();
+      }
+      const mappings = {};
+      csvText.split('\n').forEach(row => {
+        const [sourceTopic, targetTopic] = row.split(',').map(cell => cell.trim());
+        if (sourceTopic && targetTopic) mappings[sourceTopic] = targetTopic;
+      });
+      localStorage.setItem(CACHE_KEY, JSON.stringify(mappings));
+      localStorage.setItem(CACHE_TIME_KEY, now.toString());
+      return mappings;
+    })();
   }
 
   async function fetchTopicMapping() {
-    if (!settings.cachedTopicMappingExpire) return null;
     const now = Date.now();
-    const cachedData = localStorage.getItem(CACHE_KEY);
+    const cachedData = parseSavedTopicMapping(localStorage.getItem(CACHE_KEY));
     const lastFetchTime = localStorage.getItem(CACHE_TIME_KEY);
-    if (!settings.forceUpdateTopicMapCache && cachedData && lastFetchTime && (now - parseInt(lastFetchTime, 10) < TOPIC_MAPPING_EXPIRE)) {
-      try { return JSON.parse(cachedData); } catch (e) {}
-    }
-    if (topicMappingPromise) return topicMappingPromise;
-    const url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS8-2oWC0g995y_fNyR4scrXBEimeYpI5Hm0TPqt1IyvVqEdVUDKYw2n7Z6A2d1DDj3Ef6ofpwe2s3T/pub?gid=986512672&single=true&output=csv';
-    topicMappingPromise = (async () => {
-      try {
-        let csvText = '';
-        if (typeof GM_xmlhttpRequest === 'function') {
-          csvText = await new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
-              method: 'GET', url: url, onload: (res) => resolve(res.responseText),
-              onerror: () => reject(new Error('GM_xmlhttpRequest failed'))
-            });
-          });
-        } else if (typeof GM !== 'undefined' && typeof GM.xmlHttpRequest === 'function') {
-          csvText = await new Promise((resolve, reject) => {
-            GM.xmlHttpRequest({
-              method: 'GET', url: url, onload: (res) => resolve(res.responseText),
-              onerror: () => reject(new Error('GM.xmlHttpRequest failed'))
-            });
-          });
-        } else {
-          const response = await fetch(url);
-          if (!response.ok) throw new Error(response.statusText);
-          csvText = await response.text();
-        }
-        const mappings = {};
-        csvText.split('\n').forEach(row => {
-          const [sourceTopic, targetTopic] = row.split(',').map(cell => cell.trim());
-          if (sourceTopic && targetTopic) mappings[sourceTopic] = targetTopic;
-        });
-        localStorage.setItem(CACHE_KEY, JSON.stringify(mappings));
-        localStorage.setItem(CACHE_TIME_KEY, now.toString());
-        return mappings;
-      } catch (error) {
-        console.error('Error fetching topic mappings:', error);
-        return cachedData ? JSON.parse(cachedData) : null;
-      } finally {
-        topicMappingPromise = null;
+    const forceRefresh = settings.forceUpdateTopicMapCache === true;
+
+    // With a saved list the post buttons don't wait for Google: an old one is used on this page
+    // and downloaded again for the next one. Only with no saved list, or "update the list now",
+    // does this page wait for the download
+    if (!forceRefresh && cachedData) {
+      // one tab downloads it: another page opened while that download is under way doesn't start its own
+      const startedAt = Number(localStorage.getItem(CACHE_STARTED_KEY)) || 0;
+      if (!(lastFetchTime && now - Number(lastFetchTime) < TOPIC_MAPPING_EXPIRE) && now - startedAt > 60 * 1000) {
+        localStorage.setItem(CACHE_STARTED_KEY, now.toString());
+        downloadTopicMapping(now).catch(error => console.error('Error fetching topic mappings:', error));
       }
-    })();
-    return topicMappingPromise;
+      return cachedData;
+    }
+
+    try {
+      if (topicMappingPromise) return topicMappingPromise;
+      topicMappingPromise = downloadTopicMapping(now);
+      return await topicMappingPromise;
+    } catch (error) {
+      console.error('Error fetching topic mappings:', error);
+      // keep using the list from last time, and try again on the next page
+      return cachedData;
+    } finally {
+      topicMappingPromise = null;
+    }
   }
 
   function getCurrentTopicIdFromDOM() {
@@ -609,23 +694,44 @@
   }
 
   async function quoteInOtherTopic(url, postID, targetTopicId, imageData) {
-    if (!targetTopicId) { alert('No target topic found for this topic in the mapping.'); return; }
+    if (!targetTopicId) {
+      iveltNotify('דער אשכול האט נישט קיין קאמענטארן אשכול', 5000);
+      return;
+    }
     try {
       let res = await fetchMsgText(url);
-      if (!res) return;
-      res = replaceAttachmentsWithImgBBCode(res, imageData);
-      const replyURL = `https://www.ivelt.com/forum/posting.php?mode=reply&t=${targetTopicId}`;
+      res = withTopicLink(replaceAttachmentsWithImgBBCode(res, imageData), postID);
+
+      // on the same address as this page: on another one the quote can't be put into its text box
+      const replyURL = `${location.origin}/forum/posting.php?mode=reply&t=${targetTopicId}`;
       const replyWindow = window.open(replyURL, '_blank');
-      if (!replyWindow) { alert('Popup blocked. Please allow popups for this site.'); return; }
+      if (!replyWindow) {
+        iveltNotify('דער בראוזער האט נישט געלאזט עפענען א נייעם טעב. ערלויב פאפ-אפס פאר אייוועלט, און פרוביר נאכאמאל', 5000);
+        return;
+      }
+      // Wait for the textarea to load. Give up after 30 seconds, or if the tab is closed: a reply
+      // page that never gets one (signed out, an error page, the forum down) would keep this going
       replyWindow.onload = () => {
+        const giveUpAt = Date.now() + 30000;
         const interval = setInterval(() => {
           try {
+            if (replyWindow.closed || Date.now() > giveUpAt) {
+              clearInterval(interval);
+              return;
+            }
             const textarea = replyWindow.document.querySelector('#message-box textarea');
-            if (textarea) { textarea.value = res; clearInterval(interval); }
-          } catch (e) { clearInterval(interval); }
+            if (textarea) {
+              textarea.value = res;
+              clearInterval(interval);
+            }
+          } catch (e) {
+            clearInterval(interval);
+          }
         }, 100);
       };
-    } catch (e) { console.error('quoteInOtherTopic error', e); }
+    } catch (error) {
+      iveltNotify(fetchFailedMessage(error), 5000);
+    }
   }
 
   function addQuoteInOtherTopicButton(btn, postID, topicMapping, imageData) {
@@ -637,12 +743,12 @@
     const sourceURL = getQuoteElm(btn);
     if (!sourceURL) return;
     addSimpleButton(btn, null, 'fa-comment', 'ציטיר אין קאמענטארן אשכול', 'ציטיר אין קאמענטארן אשכול',
-      `quoteInOtherTopic("${sourceURL.getAttribute('href')}", "${postID}", "${targetTopicId}", '${JSON.stringify(imageData)}')`);
+      () => quoteInOtherTopic(sourceURL.getAttribute('href'), postID, targetTopicId, imageData));
   }
 
-  // Expose handlers to page window so inline onclick attributes work in Tampermonkey
+  // Expose handlers to page window so the forum's own inline onclick code works in Tampermonkey
   function exposeHandlers() {
-    const fns = { ping_user, copyQuote, copyQuoteParse, quoteInOtherTopic, lastaddquote };
+    const fns = { ping_user, copyQuote, quoteInOtherTopic, lastaddquote };
     Object.keys(fns).forEach(name => {
       try { if (typeof unsafeWindow !== 'undefined') unsafeWindow[name] = fns[name]; } catch (e) {}
       try { window[name] = fns[name]; } catch (e) {}
@@ -650,7 +756,7 @@
   }
   exposeHandlers();
 
-  function addTopicButtons() {
+  async function addTopicButtons() {
     const onlyLastQuote = window.location.href.includes('last=true');
     if (onlyLastQuote) {
       const messageArea = document.querySelector('#message');
@@ -664,6 +770,9 @@
     const isPM = window.location.href.includes('ucp.php');
     let needUpdating = false;
 
+    // with updates off the list is still loaded: from the saved copy, or fetched once when there's none
+    const topicMapping = await fetchTopicMapping();
+
     btns.forEach(btn => {
       if (btn.querySelector('.custom-btn')) return;
       needUpdating = true;
@@ -671,33 +780,19 @@
       addUnderlineForQuoteBtn(btn);
       const contentElement = btn.parentElement && btn.parentElement.querySelector('.content');
       if (!contentElement) return;
-      const imageData = extractImageUrlsAndNames(contentElement);
-      let id = btn.parentElement.getAttribute('id') || '';
-      let strippedId = id.replace('post_content', '').replace('pr', '');
+      // the whole post, since the pictures attached at the bottom are outside .content
+      const imageData = extractImageUrlsAndNames(btn.parentElement);
+      const id = btn.parentElement.getAttribute('id') || '';
+      const strippedId = id.replace('post_content', '').replace('pr', '');
       if (!isPosting) addCopyQuoteButton(btn, id.replace('post_content', ''), imageData);
-      addSimpleButton(btn, null, 'fa-at', 'דערמאן תגובה', 'דערמאן תגובה', `ping_user("${strippedId}")`);
+      addSimpleButton(btn, null, 'fa-at', 'דערמאן תגובה', 'דערמאן תגובה', () => ping_user(strippedId));
+      addPMQuoteButton(btn, id);
       if (contentElement.innerHTML.includes('blockquote')) addQuoteLastButton(btn, isPosting);
+      if (!isPosting && !isPM && topicMapping) addQuoteInOtherTopicButton(btn, strippedId, topicMapping, imageData);
       try { const resp = btn.querySelector('.responsive-menu'); if (resp) btn.removeChild(resp); } catch (e) {}
     });
 
-    // Add cross-topic quote buttons asynchronously so page isn't blocked on fetch
-    if (settings.cachedTopicMappingExpire && !isPosting && !isPM) {
-      fetchTopicMapping().then(topicMapping => {
-        if (!topicMapping) return;
-        document.querySelectorAll('.post-buttons').forEach(btn => {
-          if (btn.querySelector('.custom-btn .fa-comment')) return;
-          const contentElement = btn.parentElement && btn.parentElement.querySelector('.content');
-          if (!contentElement) return;
-          const imageData = extractImageUrlsAndNames(contentElement);
-          let id = btn.parentElement.getAttribute('id') || '';
-          let strippedId = id.replace('post_content', '').replace('pr', '');
-          addQuoteInOtherTopicButton(btn, strippedId, topicMapping, imageData);
-        });
-      });
-    }
-
-    const navUpdate = addDefaultPage();
-    if (needUpdating || navUpdate) {
+    if (needUpdating) {
       const navBar = document.querySelector('#nav-footer');
       if (navBar) {
         navBar.querySelectorAll('li.hidden:not(.responsive-menu)').forEach(si => {
@@ -708,18 +803,29 @@
           if (resp) navBar.removeChild(resp);
         } catch (e) {}
       }
+      // phpBB's phone menu takes the post buttons once; rebuilt now that ours are in
+      const jq = getGlobal('jQuery') || getGlobal('$');
+      const parseDocument = getGlobal('parseDocument');
+      if (typeof parseDocument === 'function' && typeof jq === 'function') {
+        try { parseDocument(jq('body')); } catch (e) {}
+      }
     }
   }
 
   // -- Google search boxes ----------------------------------------------------
+  // The whole query encoded, so a & or # in the title or the typed words doesn't cut it off
+  function googleSearchUrl(query) {
+    return 'https://www.google.com/search?q=' + encodeURIComponent(query.trim());
+  }
+
   function addGoogleSearch() {
-    if (document.getElementById('g_search_keywords') || document.getElementById('g_site_search_keywords')) return;
+    if (!document.getElementById('page-body')) return;
     if (window.location.href.includes('viewtopic.php')) {
-      const titleEl = document.querySelector('.topic-title > a') || document.querySelector('h2.topic-title a');
-      const topicTitle = titleEl ? titleEl.textContent.trim() : '';
+      const titleEl = document.querySelector('.topic-title > a');
       const searchBox = document.getElementById('search_keywords');
-      if (searchBox && topicTitle) {
-        const url = `https://www.google.com/search?q=intitle%3A"${encodeURIComponent(topicTitle)}"+site%3Awww.ivelt.com+`;
+      if (titleEl && searchBox && !document.getElementById('g_search_keywords')) {
+        // a " in the title would end the exact-title phrase early
+        const topicTitle = titleEl.text.replace(/"/g, ' ').trim();
         const input = document.createElement('input');
         input.className = 'inputbox search tiny';
         input.style = 'border-width:1px;border-radius:4px';
@@ -727,22 +833,93 @@
         input.placeholder = 'גוגל זוך אין דעם אשכול…';
         searchBox.parentNode.insertBefore(input, searchBox);
         input.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter') { window.open(url + encodeURIComponent(input.value), '_blank'); e.preventDefault(); }
+          if (e.key === 'Enter') { window.open(googleSearchUrl(`intitle:"${topicTitle}" site:www.ivelt.com ${input.value}`), '_blank')?.focus(); e.preventDefault(); }
         });
       }
     }
     const siteSearch = document.getElementById('search');
-    if (siteSearch) {
-      const url = `https://www.google.com/search?q=site%3Awww.ivelt.com+`;
-      const input = document.createElement('input');
-      input.id = 'g_site_search_keywords'; input.type = 'search'; input.className = 'inputbox search';
-      input.style = 'border-radius:4px;margin-bottom:5px;';
-      input.placeholder = 'גוגל זוך אין אייוועלט';
-      siteSearch.parentNode.insertBefore(input, siteSearch);
-      input.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { window.open(url + encodeURIComponent(input.value), '_blank'); e.preventDefault(); }
+    if (siteSearch && !document.getElementById('g_site_search_keywords')) {
+      siteSearch.insertAdjacentHTML('beforebegin',
+        '<form class="ih-google-search"><fieldset>' +
+        '<input id="g_site_search_keywords" type="search" class="inputbox search" placeholder="גוגל זוך אין אייוועלט">' +
+        '<button class="button button-search" type="submit" title="זוך אין גוגל"><i class="icon fa-google fa-fw" aria-hidden="true"></i><span class="sr-only">זוך אין גוגל</span></button>' +
+        '</fieldset></form>');
+      siteSearch.previousElementSibling.addEventListener('submit', function (e) {
+        e.preventDefault();
+        window.open(googleSearchUrl(`site:www.ivelt.com ${document.getElementById('g_site_search_keywords').value}`), '_blank')?.focus();
       });
     }
+    addMobileSearchBar();
+  }
+
+  // On a phone the forum hides the search box above and its navbar has a search icon that only
+  // links to search.php. That icon opens a search bar under the breadcrumbs instead: the forum's
+  // search and the Google search on one box, with a gear to the advanced search page. Only the
+  // phone layout shows the icon (and this bar), so the desktop is untouched — except while the
+  // frozen header is on, where it opens in the stuck navbar too.
+  function addMobileSearchBar() {
+    const iconLink = document.querySelector('.navbar .responsive-search > a');
+    const siteSearch = document.getElementById('search');
+    if (!iconLink || !siteSearch || document.getElementById('ih-mobile-search')) return;
+
+    const bar = document.createElement('div');
+    bar.id = 'ih-mobile-search';
+    bar.setAttribute('role', 'search');
+    bar.hidden = true;
+    bar.innerHTML =
+      '<form method="get"><fieldset>' +
+        '<input name="keywords" type="search" maxlength="128" class="inputbox search" placeholder="זוך…" title="זוך פאר קיווארדס">' +
+        '<button class="button button-search" type="submit" title="זוך">' +
+          '<i class="icon fa-search fa-fw" aria-hidden="true"></i><span class="sr-only">זוך</span>' +
+        '</button>' +
+        '<button class="button button-search ih-mobile-google" type="button" title="זוך אין גוגל">' +
+          '<i class="icon fa-google fa-fw" aria-hidden="true"></i><span class="sr-only">זוך אין גוגל</span>' +
+        '</button>' +
+        '<a class="button button-search-end" role="button" title="פארגעשריטענע זוכעניש">' +
+          '<i class="icon fa-cog fa-fw" aria-hidden="true"></i><span class="sr-only">פארגעשריטענע זוכעניש</span>' +
+        '</a>' +
+      '</fieldset></form>';
+
+    // The forum's own search form says where to go and has the hidden fields (like the session id)
+    const form = bar.querySelector('form');
+    form.action = siteSearch.action;
+    siteSearch.querySelectorAll('input[type="hidden"]').forEach(hidden => form.appendChild(hidden.cloneNode()));
+    bar.querySelector('a').href = iconLink.href;
+    const input = form.elements.keywords;
+
+    bar.querySelector('.ih-mobile-google').addEventListener('click', function () {
+      if (!input.value.trim()) return input.focus();
+      window.open(googleSearchUrl(`site:www.ivelt.com ${input.value}`), '_blank')?.focus();
+    });
+    // Nothing typed: the forum would only show an error page (Enter searches the forum)
+    form.addEventListener('submit', function (e) {
+      if (!input.value.trim()) { e.preventDefault(); input.focus(); }
+    });
+    bar.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        bar.hidden = true;
+        iconLink.setAttribute('aria-expanded', 'false');
+        iconLink.focus();
+      }
+    });
+    // A click (or tap) anywhere else on the page closes it, like the forum's own drop-downs
+    document.addEventListener('click', function (e) {
+      if (bar.hidden || bar.contains(e.target) || iconLink.contains(e.target)) return;
+      bar.hidden = true;
+      iconLink.setAttribute('aria-expanded', 'false');
+    });
+
+    iconLink.closest('ul').after(bar);
+    iconLink.setAttribute('aria-expanded', 'false');
+    iconLink.setAttribute('aria-controls', bar.id);
+    iconLink.addEventListener('click', function (e) {
+      // A click to open it in a new tab still goes to the search page
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      bar.hidden = !bar.hidden;
+      iconLink.setAttribute('aria-expanded', String(!bar.hidden));
+      if (!bar.hidden) input.focus();
+    });
   }
 
   // -- Media embed (ivelt-media) ---------------------------------------------
@@ -799,7 +976,36 @@
   }
 
   // -- Page enhancements ------------------------------------------------------
+  // The forum's script (imcger Collapse Quote) cuts long quotes once, while the page loads. The
+  // compact quotes style comes after that and takes away the space at the sides, so the text is
+  // wider and a quote shorter — a quote that fits now kept its button, which showed nothing more.
+  // Once more, with the new sizes: a quote that fits now is shown whole
+  function recheckCollapsedQuotes() {
+    document.querySelectorAll('div.content > blockquote .imcger-quote-text').forEach(box => {
+      const text = box.firstElementChild;
+      const shadow = box.lastElementChild;
+      const button = box.nextElementSibling;
+      // Only the ones it cut and that are still closed
+      if (!box.style.height || !text || !shadow?.classList.contains('imcger-quote-shadow') || shadow.style.display !== 'block' ||
+          !button?.classList.contains('imcger-quote-button')) {
+        return;
+      }
+      if (text.offsetHeight <= parseFloat(box.style.height)) {
+        box.style.height = '';
+        shadow.style.display = 'none';
+        button.style.display = 'none';
+      }
+    });
+  }
+
   function pageEnhancements() {
+    // On a phone, quotes without the space at the sides (see the styles), so quotes many levels
+    // deep aren't squeezed into a narrow column. The style only applies on a narrow screen
+    if (settings.compactQuotesMobile !== false) {
+      document.documentElement.classList.add('ih-compact-quotes');
+      recheckCollapsedQuotes();
+    }
+
     if (settings.stickyPostButtons) {
       let stickyStyle = document.getElementById('ivelt-sticky-style');
       if (!stickyStyle) {
@@ -812,11 +1018,14 @@
         document.body.dataset.iveltStickyListening = 'true';
         const checkStickyPosition = () => {
           let firstStickyFound = false;
+          // With the frozen header (stickyHeader.js) the top of the page is under the bar, so a
+          // post counts from the bar's bottom
+          const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ih-header-height')) || 0;
           document.querySelectorAll('.has-profile .post-buttons').forEach(btn => {
             const parent = btn.parentElement;
             if (!parent) return;
             const parentRect = parent.getBoundingClientRect();
-            if (parentRect.top < 0 && parentRect.bottom > 30 && !firstStickyFound) {
+            if (parentRect.top < top && parentRect.bottom > top + 30 && !firstStickyFound) {
               firstStickyFound = true;
               if (!btn.classList.contains('sticky-post')) {
                 const btnRect = btn.getBoundingClientRect();
@@ -911,170 +1120,571 @@
   }
 
   // -- Split notifications ----------------------------------------------------
-  function splitNotifications() {
+function splitNotifications() {
     if (!settings.ShowMultiNotifs) return;
     const originalLI = document.querySelector('#notification_list')?.closest('li');
     if (!originalLI || originalLI.dataset.iveltSplit) return;
     originalLI.dataset.iveltSplit = 'true';
+
     const allItems = Array.from(document.querySelectorAll('#notification_list ul li'));
-    if (!allItems.length) return;
 
     const matchType = (li, type) => {
       const title = li.querySelector('.notification-title')?.textContent.trim() || '';
       return title.startsWith(type);
     };
-    const citirtItemsAll = allItems.filter(li => matchType(li, 'ציטירט'));
-    const badanktItemsAll = allItems.filter(li => matchType(li, 'באדאנקט'));
-    const dermantItemsAll = allItems.filter(li => matchType(li, 'דערמאנט'));
+
+    // Which kinds get a bell of their own (all of them unless turned off in the settings). A kind
+    // that doesn't stays in the general bell, and is counted there like the rest of what's in it
+    const splitQuoted    = iveltSetting('splitQuotedNotifs') !== false;
+    const splitLiked     = iveltSetting('splitLikedNotifs') !== false;
+    const splitMentioned = iveltSetting('splitMentionedNotifs') !== false;
+    const splitPms       = iveltSetting('splitPmNotifs') !== false;
+
+    // The PM icon is grouped with the bells even when private messages stay in the general bell
+    const pmLink = [...originalLI.parentElement.querySelectorAll(':scope > li > a')]
+      .find(a => /[?&]i=pm\b/.test(a.getAttribute('href') || '') && /folder=inbox/.test(a.getAttribute('href')));
+
+    // With none of them split, the bell is left as the forum has it
+    if (!splitQuoted && !splitLiked && !splitMentioned && !(splitPms && pmLink)) return;
+
+    const citirtItemsAll   = splitQuoted ? allItems.filter(li => matchType(li, 'ציטירט')) : [];
+    const badanktItemsAll  = splitLiked ? allItems.filter(li => matchType(li, 'באדאנקט')) : [];
+    const dermantItemsAll  = splitMentioned ? allItems.filter(li => matchType(li, 'דערמאנט')) : [];
+    // Private messages go to the forum's own PM icon (with its own count of unread messages), when
+    // it's there, instead of being among the general notifications
+    const pmItemsAll       = pmLink && splitPms ? allItems.filter(li => matchType(li, 'פריוואטע מעסעדזש')) : [];
+
     const isUnread = li => li.classList.contains('bg1') || li.classList.contains('bg2');
-    const citirtCount = citirtItemsAll.filter(isUnread).length;
+
+    const citirtCount  = citirtItemsAll.filter(isUnread).length;
     const badanktCount = badanktItemsAll.filter(isUnread).length;
     const dermantCount = dermantItemsAll.filter(isUnread).length;
+    const pmCount      = pmItemsAll.filter(isUnread).length;
 
-    [...citirtItemsAll, ...badanktItemsAll, ...dermantItemsAll].forEach(li => li.remove());
+    // A copy of the original bell's dropdown, with these items in it
+    const originalDropdown = originalLI.querySelector('.dropdown-extended').cloneNode(true);
+
+    // Remove matched items from original list
+    [...citirtItemsAll, ...badanktItemsAll, ...dermantItemsAll, ...pmItemsAll].forEach(li => li.remove());
+
+    function createDropdown(type, label, items, footerHref, footerText) {
+      const dropdown = originalDropdown.cloneNode(true);
+      dropdown.id = `${type}_notification_list`;
+      // Not whatever position phpBB had set on the original when it was copied
+      dropdown.removeAttribute('style');
+      // so the pinned first post isn't drawn over them
+      dropdown.style.zIndex = '1000';
+
+      // Update header
+      const header = dropdown.querySelector('.header');
+      if (header) {
+        header.textContent = label;
+      }
+
+      // Move original items to the new dropdown
+      const ul = dropdown.querySelector('ul');
+      if (ul) {
+        ul.innerHTML = '';
+        items.forEach(item => ul.appendChild(item));
+        // phpBB sizes the dropdown to what's in it, so an empty one was just a sliver
+        if (!items.length) ul.appendChild(createEmptyRow());
+      }
+
+      // Update footer link
+      const footerLink = dropdown.querySelector('.footer a');
+      if (footerLink) {
+        footerLink.href = footerHref;
+        footerLink.textContent = footerText;
+      }
+
+      return dropdown;
+    }
+
+    // Only the newest notifications come with the page, so an empty bell may still have older ones
+    function createEmptyRow() {
+      const empty = document.createElement('li');
+      empty.className = 'no_notifications';
+      empty.textContent = 'נישטא קיין לעצטיגע נאטיפיקאציעס';
+      return empty;
+    }
 
     function createNotificationBell(type, label, count, items, iconClass) {
+      // Clone the original notification LI
       const li = originalLI.cloneNode(true);
       li.id = `${type}_notification_item`;
       li.classList.add('notif-bell');
+
+      // Update the link and badge
       const link = li.querySelector('a.dropdown-trigger');
       if (link) {
         link.id = `${type}_notification_list_button`;
         link.href = '#';
+
+        // Update icon
         const icon = link.querySelector('i.icon');
-        if (icon) icon.className = `icon ${iconClass} fa-fw`;
+        if (icon) {
+          icon.className = `icon ${iconClass} fa-fw`;
+        }
+
+        // Update label
         const labelSpan = link.querySelector('span');
-        if (labelSpan) labelSpan.textContent = label;
+        if (labelSpan) {
+          labelSpan.textContent = label;
+        }
+
+        // Update badge
         const badge = link.querySelector('strong.badge');
-        if (badge) { if (count <= 0) badge.remove(); else badge.textContent = count; }
+        if (badge) {
+          if (count <= 0) {
+            badge.remove();
+          }
+          badge.textContent = count;
+        }
       }
-      const dropdown = li.querySelector('.dropdown-extended');
-      if (dropdown) {
-        dropdown.id = `${type}_notification_list`;
-        const header = dropdown.querySelector('.header');
-        if (header) header.textContent = label;
-        const ul = dropdown.querySelector('ul');
-        if (ul) { ul.innerHTML = ''; items.forEach(item => ul.appendChild(item)); }
-        const footerLink = dropdown.querySelector('.footer a');
-        if (footerLink) { footerLink.href = './ucp.php?i=ucp_notifications'; footerLink.textContent = 'צייג אלע'; }
-      }
-      if (link) {
+
+      // Update dropdown
+      const dropdown = createDropdown(type, label, items, './ucp.php?i=ucp_notifications', 'ווייז אלע');
+      li.querySelector('.dropdown-extended').replaceWith(dropdown);
+      handleMarkRead(dropdown, link);
+
+      // Opened and closed by phpBB's own dropdown code, like the original bell: it keeps the
+      // dropdown on screen (on a phone the bells are near the left edge) and closes it on a
+      // click elsewhere
+      if (link) registerDropdown(link, dropdown);
+
+      return li;
+    }
+
+    // The check mark next to an unread notification. phpBB's own handler always takes one off the
+    // original bell's count, so here it's done for the bell the notification is in: the row turns
+    // read, this bell's count goes down, and so does the count in the page title. Without a
+    // bellLink (the PM icon, whose count is of unread messages) only the row and the title change
+    function handleMarkRead(dropdown, bellLink) {
+      // in the capture phase, so it runs before phpBB's handler on the link itself, and stops it
+      dropdown.addEventListener('click', async (event) => {
+        const markRead = event.target.closest('a.mark_read');
+        if (!markRead) return;
+        event.preventDefault();
+        event.stopPropagation();
+
+        const row = markRead.closest('li');
+        try {
+          const response = await fetch(markRead.href, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+          if (!(await response.json()).success) return;
+        } catch (e) {
+          return;
+        }
+
+        row.classList.remove('bg1', 'bg2');
+        markRead.remove();
+        // the notification's link went through a "mark read" URL until now, as phpBB does it
+        const notificationLink = row.querySelector('a[data-real-url]');
+        if (notificationLink) notificationLink.href = notificationLink.getAttribute('data-real-url');
+
+        const badge = bellLink?.querySelector('strong.badge');
+        if (badge) {
+          const count = parseInt(badge.textContent, 10) - 1;
+          if (count > 0) badge.textContent = count;
+          else badge.remove();
+        }
+        document.title = document.title.replace(/^\((\d+)\)\s*/, (match, count) => count > 1 ? `(${count - 1}) ` : '');
+      }, true);
+    }
+
+    function registerDropdown(link, dropdown) {
+      // Tampermonkey's sandbox may not see the page's jQuery: fall back to a plain toggle
+      const jq = window.jQuery || (typeof unsafeWindow !== 'undefined' && unsafeWindow.jQuery);
+      const pb = window.phpbb || (typeof unsafeWindow !== 'undefined' && unsafeWindow.phpbb);
+      if (!jq || !pb || !pb.registerDropdown) {
         link.addEventListener('click', e => {
           e.preventDefault(); e.stopPropagation();
           document.querySelectorAll('.dropdown-extended').forEach(el => { if (el !== dropdown) el.style.display = 'none'; });
           dropdown.style.display = dropdown.style.display === 'block' ? 'none' : 'block';
         });
+        const li = link.closest('li');
+        document.addEventListener('click', e => { if (!li.contains(e.target)) dropdown.style.display = 'none'; });
+        return;
       }
-      document.addEventListener('click', e => { if (!li.contains(e.target)) dropdown.style.display = 'none'; });
-      return li;
+      window.jQuery = jq; window.phpbb = pb;
+      // After phpBB's own ready handlers, which register every dropdown already on the page (maybe
+      // these too, when this ran first), so each is registered once
+      jQuery(() => setTimeout(() => {
+        if (!jQuery(link).data('dropdown-options'))
+          phpbb.registerDropdown(jQuery(link), jQuery(dropdown), { direction: 'auto', verticalDirection: 'auto' });
+      }));
     }
 
+    // Create notification bells by cloning the original
+    const badanktLI = splitLiked && createNotificationBell('badankt', 'באדאנקט', badanktCount, badanktItemsAll, 'fa-thumbs-up');
+    const dermantLI = splitMentioned && createNotificationBell('dermant', 'דערמאנט', dermantCount, dermantItemsAll, 'fa-at');
+    const citirtLI  = splitQuoted && createNotificationBell('citirt', 'ציטירט', citirtCount, citirtItemsAll, 'fa-quote-left');
+
+    // Insert the new notification bells to the left of the original bell
     const parent = originalLI.parentElement;
     if (parent) {
-      [badanktItemsAll, dermantItemsAll, citirtItemsAll].forEach((items, idx) => {
-        const config = [['badankt', 'באדאנקט', badanktCount, 'fa-thumbs-up'], ['dermant', 'דערמאנט', dermantCount, 'fa-at'], ['citirt', 'ציטירט', citirtCount, 'fa-quote-left']][idx];
-        const bell = createNotificationBell(config[0], config[1], config[2], items, config[3]);
+      // Insert in reverse order since we're adding to the left
+      [badanktLI, dermantLI, citirtLI].filter(Boolean).forEach(bell => {
         parent.insertBefore(bell, originalLI);
       });
     }
 
+    // The original bell keeps whatever isn't in the others (mostly replies in subscribed topics), so
+    // its dropdown says so, next to phpBB's own settings and mark-all links
+    const originalHeader = originalLI.querySelector('.dropdown-extended .header');
+    const headerText = originalHeader && [...originalHeader.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
+    if (headerText) headerText.textContent = 'אנדערע נאטיפיקאציעס';
+    const originalUL = originalLI.querySelector('.dropdown-extended ul');
+    if (originalUL && !originalUL.children.length) originalUL.appendChild(createEmptyRow());
+
+    // The PM icon opens the private messages, the footer goes to the inbox
+    if (pmLink && splitPms) {
+      const pmLI = pmLink.parentElement;
+      const dropdown = createDropdown('pm', 'פריוואטע מעסעדזשעס', pmItemsAll, pmLink.getAttribute('href'), 'גיי צום פאסט קעסטל');
+      pmLI.classList.add('dropdown-container', 'notif-bell');
+      pmLI.id = 'pm_notification_item';
+      pmLink.classList.add('dropdown-trigger');
+      pmLink.id = 'pm_notification_list_button';
+      pmLI.appendChild(dropdown);
+      registerDropdown(pmLink, dropdown);
+      handleMarkRead(dropdown, null);
+    }
+
+    // Update original badge count. The forum only sends the newest notifications with the page, so
+    // older unread ones aren't in any of the bells: the original bell counts only the unread ones it
+    // has, and a grey "+N" next to it, a plain link to the notifications page, counts the rest.
+    // With "olderNotifsPlus" turned off, the original bell counts them too, and there's no "+N".
     const originalBadge = originalLI.querySelector('strong.badge');
     if (originalBadge) {
-      const currentCount = parseInt(originalBadge.textContent.trim(), 10) || 0;
-      const adjusted = currentCount - citirtCount - badanktCount - dermantCount;
-      const newCount = adjusted > 0 ? adjusted : 0;
-      if (newCount > 0) originalBadge.textContent = newCount;
-      else originalBadge.remove();
-    }
-  }
-
-  // -- Multi-page print (chucem) -----------------------------------------------
-  function cleanPosts() {
-    const pageBody = document.querySelector('#page-body');
-    if (!pageBody) return;
-    while (pageBody.nextSibling) pageBody.parentNode.removeChild(pageBody.nextSibling);
-    while (pageBody.previousSibling) pageBody.parentNode.removeChild(pageBody.previousSibling);
-    document.querySelectorAll('#page-body > :not(.post):not(.topic-title), .post-buttons, ul.profile-icons, dl.postprofile, div.back2top, div.bg3, .signature, .post:not([id^="p"])').forEach(el => el.remove());
-    document.querySelectorAll('.postbody').forEach(el => el.style.width = '100%');
-    document.querySelectorAll('.responsive-hide').forEach(el => el.classList.remove('responsive-hide'));
-    document.querySelectorAll('.postbody h3').forEach(el => { if (el.textContent.includes('Re:')) el.remove(); });
-  }
-
-  async function loadPage(page, lastPage) {
-    if (page < lastPage) {
-      const el = document.getElementById('loading-page');
-      if (el) el.textContent = page;
-      await loadNextPage(page, lastPage);
-    } else {
-      cleanPosts();
-      window.print();
-    }
-  }
-
-  function loadNextPage(page, lastPage) {
-    const baseUrl = document.URL.replace(/&start=\d*/, '');
-    const url = baseUrl + '&start=' + (page++ * 25);
-    return fetch(url, { credentials: 'same-origin' })
-      .then(response => response.text())
-      .then(data => {
-        const element = document.createElement('h3');
-        element.className = 'page-number-new';
-        element.textContent = 'זייט ' + page;
-        element.style.cssText = 'text-align: center; font-size: 14px';
-        const parser = new DOMParser();
-        const doc = parser.parseFromString(data, 'text/html');
-        const postsHTML = Array.from(doc.querySelectorAll('.post')).map(e => e.outerHTML).join('');
-        const posts = document.querySelectorAll('.post');
-        const lastPost = posts[posts.length - 1];
-        if (lastPost && postsHTML) lastPost.insertAdjacentHTML('afterend', element.outerHTML + postsHTML);
-        return loadPage(page, lastPage);
-      });
-  }
-
-  function printThread() {
-    const lastPageEl = Array.from(document.querySelectorAll('.pagination li:not(.next)')).pop();
-    let lastPage = parseInt(lastPageEl?.textContent || document.querySelector('.pagination strong')?.textContent || 0, 10) || 0;
-    const on_pageEl = document.querySelector('.pagination li.active') || document.querySelector('.pagination strong');
-    const on_page = parseInt(on_pageEl?.textContent || 0, 10) || 0;
-    if (on_page === 0) return;
-    if (on_page !== lastPage) {
-      const userInput = prompt(`You are on page ${on_page} of ${lastPage} pages.\r\nTill which page do you want to print?`, lastPage);
-      lastPage = Math.max(on_page, Math.min(lastPage, parseInt(userInput, 10) || lastPage));
-    }
-    const newElement = document.createElement('h3');
-    newElement.style.textAlign = 'center'; newElement.style.fontSize = '14px';
-    newElement.textContent = 'loading page ';
-    const newSpan = document.createElement('span'); newSpan.id = 'loading-page';
-    newElement.appendChild(newSpan);
-    const pageBody = document.querySelector('#page-body');
-    if (pageBody && pageBody.parentNode) pageBody.parentNode.insertBefore(newElement, pageBody);
-    loadPage(on_page, lastPage);
-  }
-
-  function addPrintBtn() {
-    if (document.body.dataset.iveltPrintAdded) return;
-    document.body.dataset.iveltPrintAdded = 'true';
-    const uls = document.querySelectorAll('ul:has(.icon.fa-print.fa-fw)');
-    if (!uls.length) {
-      const nav = document.querySelector('#nav-footer') || document.querySelector('.action-bar.bar-top ul') || document.querySelector('.topic-actions');
-      if (nav && !nav.querySelector('.ivelt-print-btn')) {
-        const li = document.createElement('li');
-        li.className = 'ivelt-print-btn';
-        li.innerHTML = `<a href="javascript:void(0);" title="פרינט עטליכע בלעטער/גאנצע אשכול"><i class="icon fa-print fa-fw" aria-hidden="true"></i><span>פרינט עטליכע בלעטער/גאנצע אשכול</span></a>`;
-        li.querySelector('a').addEventListener('click', e => { e.preventDefault(); printThread(); });
-        nav.appendChild(li);
+      const currentCount = parseInt(originalBadge.textContent.trim(), 10);
+      let newCount = allItems.filter(li => li.isConnected && originalLI.contains(li) && isUnread(li)).length;
+      let missing = currentCount - citirtCount - badanktCount - dermantCount - pmCount - newCount;
+      if (missing > 0 && iveltSetting("olderNotifsPlus") === false) {
+        newCount += missing;
+        missing = 0;
       }
-      return;
+
+      if (missing > 0 && parent) {
+        const moreLI = document.createElement('li');
+        moreLI.className = 'rightside';
+        moreLI.id = 'more_unread_notifications';
+        const link = document.createElement('a');
+        link.href = './ucp.php?i=ucp_notifications';
+        link.title = missing === 1
+          ? 'נאך 1 אומגעליינטע נאטיפיקאציע וואס איז נישט אין די גלעקלעך, דרוק צו זען אלע'
+          : `נאך ${missing} אומגעליינטע נאטיפיקאציעס וואס זענען נישט אין די גלעקלעך, דרוק צו זען אלע`;
+        const badge = document.createElement('strong');
+        badge.className = 'badge';
+        badge.style.backgroundColor = '#8a8a8a';
+        // otherwise the right-to-left header shows it as "5+"
+        badge.dir = 'ltr';
+        badge.textContent = `+${missing}`;
+        link.appendChild(badge);
+        moreLI.appendChild(link);
+        originalLI.after(moreLI);
+      }
+
+      if (newCount > 0) {
+        originalBadge.textContent = newCount;
+      } else {
+        originalBadge.remove();
+      }
     }
-    uls.forEach(ul => {
-      if (ul.querySelector('.ivelt-print-btn')) return;
-      const li = document.createElement('li');
-      li.className = 'ivelt-print-btn';
-      li.innerHTML = `<a href="javascript:void(0);" title="פרינט עטליכע בלעטער/גאנצע אשכול"><i class="icon fa-print fa-fw" aria-hidden="true"></i><span>פרינט עטליכע בלעטער/גאנצע אשכול</span></a>`;
-      li.querySelector('a').addEventListener('click', e => { e.preventDefault(); printThread(); });
-      ul.appendChild(li);
-    });
-  }
+
+    // All of them in one item of the header, on one light background (see css/appcss.css), so they
+    // read as one group apart from the forum's other menus and never wrap apart on a phone
+    const group = [pmLink?.parentElement, badanktLI, dermantLI, citirtLI, originalLI,
+      document.getElementById('more_unread_notifications')].filter(Boolean);
+    if (parent) {
+      const groupLI = document.createElement('li');
+      groupLI.className = 'rightside notif-group';
+      // like the forum's own bell and PM icon, so phpBB doesn't move it out of the header when the
+      // header is too narrow for everything (on a phone)
+      groupLI.setAttribute('data-skip-responsive', 'true');
+      const groupUL = document.createElement('ul');
+      groupLI.appendChild(groupUL);
+      group[0].before(groupLI);
+      group.forEach(li => groupUL.appendChild(li));
+
+      // phpBB folds the header's links into the ☰ menu only when it checks the header's width, on
+      // load and on a resize. The bells are wider now, so on a phone where everything fit before
+      // (e.g. 439px wide) the bells went to a second row with the links still out. Check once more
+      window.dispatchEvent(new Event('resize'));
+    }
+}
+
+
+  // ====== v2 module: print.js ======
+// from https://bookmarkify.it/47839
+// https://www.ivelt.com/forum/viewtopic.php?f=2&t=14310
+// updated to "פרינט אשכול" v2.9: https://www.ivelt.com/forum/viewtopic.php?p=6984498#p6984498
+// runs in the page context, so it uses the forum's own jQuery
+
+(function () {
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
+    // Tampermonkey runs the page scripts in its own world, so use the forum's own jQuery
+    const $ = getGlobal('jQuery') || getGlobal('$');
+    if (typeof $ !== 'function') return;
+
+    const PRINT_VERSION = 'v2.9';
+    const QUOTE_MAX_PX = 250; // long quotes are cut to this height (site uses 550 on screen)
+    const REQUEST_DELAY_MS = 400; // small pause between pages, to be gentle on the server
+
+    let showLikes, likeNames, printTag, totalPages, on_page, lastPage, baseUrl;
+    let running = false;
+
+    function ltr(t) { return '⁦' + t + '⁩'; } // keep number ranges like 4–6 in order in RTL text
+
+    function pageUrl(page) {
+        return baseUrl + '&start=' + (page * 25);
+    }
+
+    function cleanPosts() {
+        let pageBody = document.querySelector('#page-body');
+        while (pageBody.nextSibling) pageBody.parentNode.removeChild(pageBody.nextSibling);
+        while (pageBody.previousSibling) pageBody.parentNode.removeChild(pageBody.previousSibling);
+        $('#page-body > :not(.post):not(.topic-title):not(.page-number)').remove();
+
+        $('ul.profile-icons, dl.postprofile, div.back2top, div.bg3, .signature').remove();
+        // keep only real posts (id like p1234567) – drops ad blocks such as "post_advs" that also start with "p"
+        $('.post').filter(function () { return !/^p\d+$/.test(this.id); }).remove();
+        // drop duplicates (e.g. if a new reply shifted the pages while loading)
+        let seen = {};
+        $('.post').each(function () { if (seen[this.id]) $(this).remove(); else seen[this.id] = true; });
+        $('.post').removeClass('online'); // remove online-status indicator
+        $('.postbody').width('100%');
+        if (showLikes) {
+            addLikedBy();
+        }
+        $('.post-buttons').remove();
+        // expand all spoilers
+        $('.spoilcontent').css('display', 'block');
+        $('.spoilbtn').text('▼ ספוילער');
+        // attachment/print layout fixes
+        $('<style>').text(
+            '.print-liked-by{clear:both;margin-top:6px;padding-top:4px;border-top:1px dotted #ccc;font-size:11px;color:#555}' +
+            '.print-liked-by .icon{padding-left:3px}' +
+            '.postbody .content{overflow:visible!important;max-height:none!important}' +
+            // long quotes: cut cleanly at QUOTE_MAX_PX, hide the "ווייז מער..." button/fade
+            '.imcger-quote-text{height:auto!important}' +
+            '.imcger-quote-text.pq-cut{max-height:' + QUOTE_MAX_PX + 'px!important;overflow:hidden!important;position:relative}' +
+            // fade-out at the bottom of a cut quote (like the live site), kept when printing
+            '.imcger-quote-text.pq-cut::after{content:"";position:absolute;left:0;right:0;bottom:0;height:70px;' +
+                'background:linear-gradient(to bottom,rgba(255,255,255,0),var(--pq-bg,#fff));' +
+                '-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+            '.imcger-quote-shadow,.imcger-quote-button{display:none!important}' +
+            '.pq-cut-note{text-align:center;font-size:11px;font-weight:bold;color:#666;margin-top:2px}' +
+            '.attachbox{float:none!important;display:block!important;width:auto!important;margin:5px 0!important}' +
+            '.attachbox dl.file,.attachbox dt,.attachbox dd{float:none!important}' +
+            '.postimage{max-width:100%!important;height:auto!important}' +
+            '@media print{.postimage{max-height:7in!important;width:auto!important}}' +
+            '.print-info{text-align:center;font-size:13px;color:#333;border:1px solid #ccc;border-radius:4px;padding:6px 10px;margin:6px 0 10px}' +
+            '.print-info .print-url{direction:ltr;font-size:11px;color:#666;margin-top:3px}' +
+            '.print-info .print-ver{font-size:10px;color:#999;margin-top:2px}'
+        ).appendTo('head');
+        $('.responsive-hide').removeClass('responsive-hide');
+        $(".postbody h3:contains('Re:')").remove();
+        // shorten long quotes (on every page, not only the one the site already collapsed)
+        $('.imcger-quote-text').each(function () {
+            $(this).css('height', '');
+            if (this.scrollHeight > QUOTE_MAX_PX + 40) { // +40 so we don't cut just one or two lines
+                // fade into the quote's own background colour
+                let bg = 'rgb(255, 255, 255)';
+                for (let el = this; el && el !== document.body; el = el.parentElement) {
+                    let c = getComputedStyle(el).backgroundColor;
+                    if (c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(c)) { bg = c; break; }
+                }
+                this.style.setProperty('--pq-bg', bg);
+                $(this).addClass('pq-cut');
+                $('<div>').addClass('pq-cut-note').text('▼ ציטאט פארקורצערט ▼').insertAfter(this);
+            }
+        });
+        addPrintInfo();
+    }
+
+    // a "באדאנקט דורך: name, name" line under each liked post, from the like count's tooltip
+    // (postlove puts the names in its title, e.g. "תגובה באדאנקט דורך: name1, name2"), or just "באדאנקט: N"
+    function addLikedBy() {
+        $('.post').each(function () {
+            let likes = $(this).find('.postlove-count:first');
+            let count = Number(likes.text()) || 0;
+            if (!count) return;
+            let title = likes.attr('title') || '';
+            let names = title.indexOf(':') >= 0 ? title.slice(title.indexOf(':') + 1).trim() : '';
+            let text = likeNames ? 'באדאנקט דורך (' + count + '): ' + (names || '—') : 'באדאנקט: ' + count;
+            $('<div>').addClass('print-liked-by')
+                .append($('<i>').addClass('icon fa-thumbs-o-up fa-fw').attr('aria-hidden', 'true'))
+                .append(document.createTextNode(text))
+                .appendTo($(this).find('.postbody:first'));
+        });
+    }
+
+    function addPrintInfo() {
+        let full = on_page === 1 && lastPage === totalPages;
+        let pages = on_page === lastPage
+            ? 'בלאט ' + on_page + ' פון ' + totalPages
+            : 'בלעטער ' + ltr(on_page + '–' + lastPage) + ' פון ' + totalPages;
+        let scope = full ? 'דער גאנצער אשכול' : 'נישט דער גאנצער אשכול';
+        let posts = $('.post').length + ' תגובות';
+        let d = new Date();
+        let date = (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear();
+        let info = $('<div>').addClass('print-info')
+            .append($('<div>').html('<b>' + scope + '</b> · ' + pages + ' · ' + posts + ' · געדרוקט ' + date))
+            .append($('<div>').addClass('print-url').text(baseUrl))
+            .append($('<div>').addClass('print-ver').text(printTag));
+        let title = $('#page-body .topic-title:first');
+        if (title.length) title.after(info); else $('#page-body').prepend(info);
+    }
+
+    function finish() {
+        cleanPosts();
+        running = false;
+        window.print();
+    }
+
+    function loadPage(page) {
+        if (page < lastPage) {
+            $('#loading-page').text(page);
+            loadNextPage(page);
+        } else {
+            finish();
+        }
+    }
+
+    function loadNextPage(page) {
+        let pageNum = page + 1; // the page being fetched (start = page * 25)
+        $.ajax({
+            url: pageUrl(page),
+            success: function (data) {
+                let posts = $('.post', data).not('.pinned').filter(function () {
+                    // skip the repeated pinned post, and its hidden copy inside .hide_me
+                    return !$(this).closest('.hide_me').length;
+                });
+                if (!posts.length) { // got a page but no posts – most likely a Cloudflare check page
+                    showBlockedPanel(page, pageNum, 'challenge');
+                    return;
+                }
+                $('.post:last').after($('<h3>').addClass('page-number').text('בלאט ' + pageNum));
+                $('.page-number:last').after(posts);
+                setTimeout(function () { loadPage(pageNum); }, REQUEST_DELAY_MS);
+            },
+            error: function (xhr) {
+                showBlockedPanel(page, pageNum, xhr.status);
+            }
+        });
+    }
+
+    // Panel shown when Ivelt/Cloudflare blocks a page (429 Too Many Requests, 403, check page, etc.)
+    function showBlockedPanel(page, pageNum, status) {
+        $('#pq-blocked').remove();
+        let why = status === 429
+            ? 'דער סערווער זאגט "Too Many Requests" (429) – מ\'האט געשיקט צופיל ריקוועסטס נאכאנאנד.'
+            : (status === 'challenge'
+                ? 'בלאט ' + pageNum + ' איז נישט געקומען ווי עס דארף צו זיין (מסתם א Cloudflare וועריפיקעישאן).'
+                : 'בלאט ' + pageNum + ' האט זיך נישט געלאודט (ערראר ' + (status || 'נעטווארק') + ').');
+        let btn = 'padding:6px 14px;margin:4px;border:1px solid #999;border-radius:4px;cursor:pointer;font-size:13px;';
+        let panel = $('<div id="pq-blocked">').css({
+            position: 'fixed', top: '20%', left: '50%', transform: 'translateX(-50%)', 'z-index': 100000,
+            background: '#fff', border: '2px solid #c33', 'border-radius': '8px', padding: '16px 20px',
+            'max-width': '460px', width: '90%', 'box-shadow': '0 4px 20px rgba(0,0,0,.3)',
+            direction: 'rtl', 'text-align': 'right', 'font-size': '14px', 'line-height': '1.5'
+        }).append(
+            $('<div>').css({'font-weight': 'bold', 'font-size': '16px', 'margin-bottom': '6px'}).text('⚠ דאס לאודן האט זיך אפגעשטעלט ביי בלאט ' + pageNum),
+            $('<div>').text(why),
+            $('<div>').css('margin-top', '8px').text(
+                'געלאודט ביז יעצט: בלעטער ' + ltr(on_page + '–' + page) + '. ' +
+                'עפן אן אייוועלט בלאט אין א נייעם טעב, אויב עס ווייזט זיך ארויס א Cloudflare וועריפיקעישאן – מאך עס, ' +
+                'ווארט א מינוט, און דערנאך קום צוריק אהער און קליק "טריי נאכאמאל".'),
+            $('<div>').css('margin', '8px 0').append(
+                $('<a>').attr({href: pageUrl(page), target: '_blank', rel: 'noopener'})
+                    .css({'font-weight': 'bold'}).text('↗ עפן בלאט ' + pageNum + ' אין א נייעם טעב')),
+            $('<div>').css({'text-align': 'center', 'margin-top': '10px'}).append(
+                $('<button type="button">').attr('style', btn + 'background:#105289;color:#fff;border-color:#105289;')
+                    .text('טריי נאכאמאל').on('click', function () {
+                        panel.remove();
+                        $('#loading-page').text(page);
+                        loadNextPage(page); // retry the same page
+                    }),
+                $('<button type="button">').attr('style', btn + 'background:#eee;')
+                    .text('פרינט וואס איז שוין געלאודט').on('click', function () {
+                        panel.remove();
+                        lastPage = page; // finish with pages on_page..page
+                        finish();
+                    })
+            ),
+            $('<div>').css({'font-size': '10px', color: '#999', 'margin-top': '8px', 'text-align': 'center'}).text(printTag)
+        );
+        $('body').append(panel);
+    }
+
+    function startPrint() {
+        running = true;
+        $('#page-body').before($('<h3>').css({
+            'text-align': 'center',
+            'font-size': '14px'
+        }).text('loading page ').append('<span id="loading-page">')
+          .append($('<div>').css({'font-size': '11px', 'color': '#888', 'font-weight': 'normal'}).text(printTag)));
+        loadPage(on_page);
+    }
+
+    function printThread() {
+        if (running) {
+            return;
+        }
+
+        showLikes = iveltSetting('printShowLikes') === true;
+        likeNames = iveltSetting('printLikesStyle') !== 'count';
+        printTag = 'פרינט אשכול ' + PRINT_VERSION + (showLikes ? '-L · מיט לייקס' : '');
+
+        totalPages = Number($('.pagination li:not(.next):last').text()) || 1;
+        on_page = Number($('.pagination li.active:first').text()) || 1;
+        lastPage = totalPages;
+        // use the topic-title link (always has t=), so it also works when opened from a ?p= post link
+        baseUrl = ($('.topic-title a:first').prop('href') || document.URL).replace(/&start=\d*/, '').replace(/#.*$/, '');
+
+        if (on_page < totalPages) {
+            let answer = prompt(printTag + '\r\n\r\nדו ביסט אויף בלאט ' + on_page + ' פון ' + totalPages + '.\r\nביז וועלכן בלאט ווילסטו פרינטן?', totalPages);
+            if (answer === null) { // Cancel = do nothing
+                return;
+            }
+            lastPage = Math.max(on_page, Math.min(totalPages, Number(answer) || on_page));
+        }
+        startPrint();
+    }
+
+
+    function addPrintBtn() {
+        let newLi = document.createElement('li');
+
+        let newA = document.createElement('a');
+        newA.href = "javascript:void(0);";
+        newA.title = "פרינט עטליכע בלעטער / דעם גאנצן אשכול";
+
+        let newI = document.createElement('i');
+        newI.className = "icon fa-print fa-fw";
+        newI.setAttribute('aria-hidden', 'true');
+
+        let newSpan = document.createElement('span');
+        let textNode = document.createTextNode("פרינט עטליכע בלעטער / דעם גאנצן אשכול");
+        newSpan.appendChild(textNode);
+
+        newA.appendChild(newI);
+        newA.appendChild(newSpan);
+
+        newLi.appendChild(newA);
+
+        let uls = document.querySelectorAll('ul:has(.icon.fa-print.fa-fw)');
+        uls.forEach(ul => {
+            let clonedNode = newLi.cloneNode(true);
+            clonedNode.querySelector('a').addEventListener('click', function (e) {
+                e.preventDefault();
+                printThread();
+            });
+            ul.appendChild(clonedNode);
+        });
+    }
+
+    addPrintBtn();
+}());
 
   // -- New response notification ---------------------------------------------
   function newResponseNotification() {
@@ -1095,8 +1705,9 @@
     const forumURL = forumLink.href;
     const lastPost = posts[posts.length - 1];
     const title = document.title;
-    let interval = parseInt(settings.backgroundSyncPosts, 10) || 20000;
-    if (interval < 5000) interval = 5000;
+    const baseInterval = parseInt(settings.backgroundSyncPosts, 10) || 20000;
+    const MAX_INTERVAL = 30 * 60 * 1000;
+    let interval = Math.max(baseInterval, 5000);
     let notificationElement = null;
     let titleFlashInterval = null;
 
@@ -1142,9 +1753,10 @@
               currentCount = newCount;
             }
           }
+          interval = baseInterval; // a successful check starts the wait over
           setTimeout(checkNewResponse, interval);
         })
-        .catch(() => { interval = Math.min(interval * 3, 300000); setTimeout(checkNewResponse, interval); });
+        .catch(() => { interval = Math.min(interval * 3, Math.max(MAX_INTERVAL, baseInterval)); setTimeout(checkNewResponse, interval); });
     }
     setTimeout(checkNewResponse, interval);
   }
@@ -1622,8 +2234,9 @@ input.ivr-zip { margin-inline-start: 6px; }
 }
 .ih-profile-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 6px 10px;
 }
 .ih-profile-avatar {
     flex-shrink: 0;
@@ -1728,7 +2341,6 @@ input.ivr-zip { margin-inline-start: 6px; }
     max-height: 80px;
     overflow-y: auto;
     overflow-wrap: anywhere;
-    overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--t-text, #333) 35%, transparent) transparent;
 }
@@ -1745,8 +2357,9 @@ input.ivr-zip { margin-inline-start: 6px; }
 
 .ih-draft-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    gap: 6px 10px;
     margin-bottom: 6px;
     padding: 8px 10px;
     border: 1px solid var(--t-border, #B9C2C9);
@@ -1763,7 +2376,7 @@ input.ivr-zip { margin-inline-start: 6px; }
     font-size: 16px;
 }
 .ih-draft-text {
-    flex: 1;
+    flex: 1 1 160px;
     min-width: 0;
 }
 .ih-draft-words {
@@ -1774,6 +2387,11 @@ input.ivr-zip { margin-inline-start: 6px; }
     color: var(--t-muted, #666);
     font-size: 0.9em;
     white-space: pre-line;
+}
+/* the buttons stay together, so on a narrow phone both move to the next row */
+.ih-draft-buttons {
+    display: flex;
+    gap: 10px;
 }
 
 @property --ih-dust {
@@ -1903,6 +2521,203 @@ input.ivr-zip { margin-inline-start: 6px; }
     }
 }
 
+
+/* The phone layout's search bar under the navbar (js/addGoogleSearch.js), opened by the navbar's
+   search icon: one row as wide as the navbar, built of the forum's own input and button classes so
+   the themes color it too. Never on the desktop layout, which has no search icon to close it */
+#ih-mobile-search {
+    clear: both;
+    padding: 6px 0 2px;
+}
+#ih-mobile-search[hidden] {
+    display: none;
+}
+#ih-mobile-search fieldset {
+    display: flex;
+}
+#ih-mobile-search .inputbox {
+    flex: 1;
+    min-width: 0;
+    max-width: none; /* the forum's phone layout caps every .inputbox at 260px */
+    width: auto;
+    font-size: 16px; /* under 16px a phone zooms the page in on focus */
+}
+#ih-mobile-search .button {
+    display: flex;
+    align-items: center;
+}
+@media (min-width: 701px) {
+    #ih-mobile-search {
+        display: none;
+    }
+}
+
+/* Frozen header (js/stickyHeader.js): the navbar at the top of the window while scrolling,
+   without the big header above it. Only once the script turned the setting's class on */
+html.ih-header-stuck #page-header > .navbar {
+    position: fixed;
+    top: 0;
+    z-index: 50;
+    box-sizing: border-box;
+    margin: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 20%);
+}
+html.ih-sticky-header .imcger-quote-button {
+    z-index: 1;
+}
+html.ih-sticky-header {
+    scroll-padding-top: calc(var(--ih-header-height, 0px) + 6px);
+}
+html.ih-sticky-header .sticky-post {
+    top: calc(var(--ih-header-height, 0px) + 5px) !important;
+}
+@media (min-width: 701px) {
+    html.ih-header-stuck #page-header > .navbar .responsive-search {
+        display: block;
+    }
+    html.ih-header-stuck #ih-mobile-search:not([hidden]) {
+        display: block;
+    }
+}
+
+/* ABBC3's link window (#bbcode_wizard) on a narrow screen (js/mobileLinkButton.js) */
+@media (max-width: 700px) {
+    html body #bbcode_wizard {
+        width: auto !important;
+        left: 8px !important;
+        right: 8px !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+        top: 12% !important;
+        margin-top: 0 !important;
+        max-height: 80vh;
+        overflow-y: auto;
+        box-sizing: border-box;
+    }
+    html body #bbcode_wizard form,
+    html body #bbcode_wizard .panel,
+    html body #bbcode_wizard .inner,
+    html body #bbcode_wizard fieldset,
+    html body #bbcode_wizard dl {
+        width: auto !important;
+        min-width: 0 !important;
+    }
+    html body #bbcode_wizard fieldset dt,
+    html body #bbcode_wizard fieldset dd {
+        float: none !important;
+        width: auto !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+    }
+    html body #bbcode_wizard fieldset dd {
+        margin-bottom: 6px !important;
+    }
+    html body #bbcode_wizard .inputbox {
+        width: 100% !important;
+        max-width: none !important;
+        margin: 0 !important;
+        box-sizing: border-box;
+        font-size: 16px;
+    }
+}
+
+/* The reply box's toolbar (ABBC3's #abbc3_buttons) on a phone: one panel, even rows, bigger
+   buttons (editorToolbar.css) */
+@media (max-width: 700px) {
+    html body #abbc3_buttons {
+        display: flex !important;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 3px;
+        padding: 3px;
+        margin-bottom: 4px;
+        background: linear-gradient(to bottom, #f9fbfd 0, #d9dde2 100%);
+        border: 1px solid #b4bac0;
+        border-radius: 6px;
+        box-sizing: border-box;
+    }
+    html[data-ivh-theme] body #abbc3_buttons {
+        background: var(--t-row3);
+        border-color: var(--t-border);
+    }
+    html body #abbc3_buttons .abbc3_buttons_row,
+    html body #abbc3_buttons .ivu-buttons {
+        display: contents !important;
+    }
+    html body #abbc3_buttons .abbc3_button {
+        display: inline-flex !important;
+        align-items: center;
+        justify-content: center;
+        width: 34px !important;
+        height: 34px !important;
+        margin: 0 !important;
+        border-radius: 6px;
+    }
+    html body #abbc3_buttons .button-secondary {
+        display: inline-flex !important;
+        align-items: center;
+        height: 34px !important;
+        margin: 0 !important;
+    }
+    html body #abbc3_buttons .abbc3_select {
+        height: 34px !important;
+        margin: 0 !important;
+    }
+}
+
+/* the "+N" badge of the grouped notifications bell (js/splitNotifications.js) */
+#more_unread_notifications { padding: 1px 6px 0 4px; }
+#more_unread_notifications > a { display: block; height: 21px; padding-top: 3px; }
+#more_unread_notifications .badge { top: 0; margin: 0; }
+
+/* On a phone, quotes without the space at the sides (the "compactQuotesMobile" setting puts
+   the class on) */
+@media (max-width: 700px) {
+    html.ih-compact-quotes .postbody .content blockquote {
+        margin-left: 0 !important;
+        margin-right: 0 !important;
+        padding-left: 4px !important;
+        padding-right: 4px !important;
+    }
+}
+
+/* spoiler fold-back button (js/spoilers.js) */
+.ih-spoiler-hide {
+    display: block;
+    margin: 0.2em 0 0;
+    padding: 0 0.3em;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85em;
+    opacity: 0.6;
+    cursor: pointer;
+}
+.ih-spoiler-hide:hover,
+.ih-spoiler-hide:focus-visible {
+    opacity: 1;
+    text-decoration: underline;
+}
+.ih-spoiler-inline:not(.ih-spoiler-long) .ih-spoiler-hide {
+    display: inline;
+    margin: 0 0.15em;
+    padding: 0 0.15em;
+    font-size: 0.7em;
+    vertical-align: middle;
+    text-decoration: none;
+}
+.ih-spoiler.ih-spoiler-hidden .ih-spoiler-hide {
+    display: none;
+}
+@media print {
+    .ih-spoiler-hide {
+        display: none;
+    }
+}
 `;
     document.head.appendChild(style);
   })();
@@ -1918,11 +2733,34 @@ input.ivr-zip { margin-inline-start: 6px; }
 
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const PROFILE_BY_NAME = '/forum/memberlist.php?mode=viewprofile&un=';
 
+    // A mention in a private message is plain BBCode, since the mention tag isn't allowed there
+    // (js/pmMentions.js): a profile link around "@name" in bold and in the mention's blue. It's
+    // shown here as a real mention, so it looks the same and takes the theme's mention color.
+    const PM_MENTION_COLOR = /^color:\s*#115098;?$/i;
+
     function init() {
+        document.querySelectorAll('.content a.postlink[href*="mode=viewprofile"]').forEach(restoreMention);
         document.querySelectorAll('em.mention').forEach(linkMention);
+    }
+
+    function restoreMention(link) {
+        const span = link.firstElementChild;
+        if (link.childNodes.length !== 1 || !span || span.tagName !== 'SPAN'
+            || !PM_MENTION_COLOR.test(span.getAttribute('style') || '')) return;
+        const bold = span.firstElementChild;
+        if (span.childNodes.length !== 1 || !bold || bold.tagName !== 'STRONG') return;
+        const text = bold.textContent;
+        if (!/^@\S/.test(text)) return;
+
+        const mention = document.createElement('em');
+        mention.className = 'mention';
+        mention.textContent = text;
+        link.className = 'ih-mention-link';
+        link.replaceChildren(mention);
     }
 
     function linkMention(mention) {
@@ -1956,6 +2794,7 @@ input.ivr-zip { margin-inline-start: 6px; }
 
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'titleOpensUnread';
 
@@ -1979,6 +2818,7 @@ input.ivr-zip { margin-inline-start: 6px; }
   // ====== v2 module: doubleClickLike.js ======
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'doubleClickLike';
     const IGNORED = 'a, button, input, textarea, select, .post-buttons, .spoilwrapper';
@@ -2070,6 +2910,7 @@ input.ivr-zip { margin-inline-start: 6px; }
   // ====== v2 module: whoLiked.js ======
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'whoLiked';
     const PROFILE_BY_NAME = '/forum/memberlist.php?mode=viewprofile&un=';
@@ -2194,10 +3035,15 @@ input.ivr-zip { margin-inline-start: 6px; }
 // button again. Nothing pops up over the text, so it doesn't get in the way of double-clicking
 // or copying. Only where there's a reply box on the page, and not for words inside a quote.
 //
+// On a phone (or zoomed in) the post's buttons are in its ⋯ menu, where phpBB keeps a copy of
+// each one, so the copy is marked too. Tapping ⋯ clears the selection on a touch screen, so the
+// selected words are kept while that menu is being used, and quoted from what was kept.
+//
 // Runs as a content script (isolated world), controlled by the "quoteSelection" setting.
 
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'quoteSelection';
     const JUMP_KEY = 'quoteJumpToReply'; // after quoting, go down to the reply box (on by default)
@@ -2205,11 +3051,16 @@ input.ivr-zip { margin-inline-start: 6px; }
     const MARKED_ICON = 'fa-i-cursor';
     const MARKED_TEXT = 'ציטיר אנגעצייכנט';
 
-    // The post's quote button while it's marked: { link, icon, label, iconClass, labelText, title }
+    // The post whose quote button is marked, with what the button was before and the selection it
+    // would quote: { post, iconClass, labelText, title, content, range }
     let marked = null;
-    // What the marked button would quote: { content, text }
-    let pending = null;
     let doneUntil = 0;
+    // When the marked post's ⋯ menu was last pressed (its toggle or a button in it)
+    let menuPressAt = 0;
+    // The selection is gone, but because the post's ⋯ menu was pressed: the mark and the selected
+    // words stay until the menu is used, or something else is pressed
+    let held = false;
+    const MENU_PRESS_MS = 1500;
     // Where the user left the cursor in the reply box, once they clicked or typed in it: a quote goes
     // there. Kept as they go, since selecting text in the page can reset the box's own cursor
     let caret = null;
@@ -2240,19 +3091,59 @@ input.ivr-zip { margin-inline-start: 6px; }
         });
 
         // in the capture phase, before the forum's own handlers on the button
+        document.addEventListener('pointerdown', (event) => {
+            if (isInMenu(event.target)) menuPressAt = Date.now();
+            else leftMenu();
+        }, true);
+        // a key (like Escape) clears the selection without a press outside the menu
+        document.addEventListener('keydown', leftMenu, true);
         document.addEventListener('mousedown', (event) => {
-            // pressing the marked button mustn't clear the selection it's about to quote
-            if (marked && marked.link.contains(event.target)) event.preventDefault();
+            // pressing the marked button (or the ⋯ menu it's in) mustn't clear the selection it's
+            // about to quote
+            if (getMarkedLink(event.target) || isInMenu(event.target)) event.preventDefault();
         }, true);
         document.addEventListener('click', (event) => {
-            if (!marked || !pending || !marked.link.contains(event.target)) return;
+            const link = getMarkedLink(event.target);
+            // not while it says "צוגעלייגט": a second tap would add the same quote again
+            if (!link || Date.now() < doneUntil) return;
             event.preventDefault();
             event.stopImmediatePropagation();
-            const end = addQuote(pending.content, pending.text);
+            const end = addQuote(marked.content, selectedText(marked.content, marked.range));
             showDone();
             window.getSelection().removeAllRanges();
-            if (jumpToReply) goToReply(end);
+            if (jumpToReply) {
+                closeMenu(link);
+                goToReply(end);
+            }
         }, true);
+    }
+
+    // The ⋯ menu was left without quoting: a selection cleared from now on isn't kept for it
+    function leftMenu() {
+        menuPressAt = 0;
+        if (held) unmark();
+    }
+
+    // The marked post's quote button (on the bar or in its ⋯ menu) that the target is in
+    function getMarkedLink(target) {
+        if (!marked || !(target instanceof Element)) return null;
+        const link = target.closest('a');
+        return link && findQuoteLinks(marked.post).includes(link) ? link : null;
+    }
+
+    // Whether the target is in the marked post's ⋯ menu (phpBB's .responsive-menu)
+    function isInMenu(target) {
+        if (!marked || !(target instanceof Element)) return false;
+        const menu = target.closest('.post-buttons .responsive-menu');
+        return !!menu && marked.post.contains(menu);
+    }
+
+    // Closes the ⋯ menu the button was clicked in, since the click doesn't reach the forum's own
+    // handler that would close it
+    function closeMenu(link) {
+        const menu = link.closest('.dropdown-container.dropdown-visible');
+        const toggle = menu && menu.querySelector(':scope > .dropdown-toggle');
+        if (toggle) toggle.click();
     }
 
     function getTextarea() {
@@ -2266,59 +3157,101 @@ input.ivr-zip { margin-inline-start: 6px; }
         const selection = window.getSelection();
         const text = selection.toString().trim();
         const content = text && selection.rangeCount && getQuotableContent(selection);
-        const link = content && findQuoteLink(content);
-        if (!link) {
-            unmark();
+        const post = content && content.closest('.post');
+        if (!post || !findQuoteLinks(post).length) {
+            // tapping ⋯ on a touch screen clears the selection: it's kept for the menu
+            if (marked && (held || Date.now() - menuPressAt < MENU_PRESS_MS)) held = true;
+            else unmark();
             return;
         }
 
-        if (marked && marked.link !== link) unmark();
-        if (!marked) mark(link);
-        pending = { content, text };
+        held = false;
+        if (marked && marked.post !== post) unmark();
+        mark(post);
+        marked.content = content;
+        marked.range = selection.getRangeAt(0).cloneRange();
     }
 
-    // The forum's own ציטיר button of the post (not the extension's "ציטיר לעצטע", which has "last")
-    function findQuoteLink(content) {
-        const post = content.closest('.post');
-        if (!post) return null;
+    // The selected words, only from the post the selection was started in: a selection dragged on
+    // past the post (into the signature, the next post…, or up into the one before) is cut back to
+    // the post first. Taken from the selection itself, which has the line breaks as they show: the
+    // kept one is selected again if it's gone (on a touch screen, by tapping ⋯)
+    function selectedText(content, kept) {
+        const selection = window.getSelection();
+        if (!selection.rangeCount || selection.isCollapsed) {
+            selection.removeAllRanges();
+            selection.addRange(kept);
+        }
+        const range = selection.getRangeAt(0);
+        const startsIn = content.contains(range.startContainer), endsIn = content.contains(range.endContainer);
+        if (!startsIn || !endsIn) {
+            const clipped = range.cloneRange();
+            if (!startsIn) {
+                // from the top of the post, but after the quotes it starts with
+                clipped.setStart(content, 0);
+                const quotes = [...content.querySelectorAll(':scope > blockquote')]
+                    .filter((quote) => clipped.comparePoint(quote, quote.childNodes.length) === 0);
+                if (quotes.length) clipped.setStartAfter(quotes[quotes.length - 1]);
+            }
+            if (!endsIn) clipped.setEnd(content, content.childNodes.length);
+            selection.removeAllRanges();
+            selection.addRange(clipped);
+        }
+        return selection.toString().trim();
+    }
+
+    // The forum's own ציטיר buttons of the post (not the extension's "ציטיר לעצטע", which has
+    // "last"): the one on the bar, and phpBB's copy of it in the ⋯ menu
+    function findQuoteLinks(post) {
         return [...post.querySelectorAll('.post-buttons a[href*="mode=quote"]')]
-            .find((link) => !link.querySelector('.last')) || null;
+            .filter((link) => !link.querySelector('.last'));
     }
 
-    function mark(link) {
-        const icon = link.querySelector('i.icon');
-        const label = link.querySelector('span');
-        marked = {
-            link, icon, label,
-            iconClass: icon ? icon.className : '',
-            labelText: label ? label.textContent : '',
-            title: link.getAttribute('title')
-        };
-        if (icon) icon.className = `icon ${MARKED_ICON} fa-fw`;
-        if (label) label.textContent = MARKED_TEXT;
-        link.setAttribute('title', MARKED_TEXT);
-        link.classList.add('ih-quote-marked');
+    // Marks all of the post's quote buttons (again each time, so a copy made since is marked too)
+    function mark(post) {
+        if (!marked) {
+            const link = findQuoteLinks(post)[0];
+            const icon = link.querySelector('i.icon');
+            const label = link.querySelector('span');
+            marked = {
+                post,
+                iconClass: icon ? icon.className : '',
+                labelText: label ? label.textContent : '',
+                title: link.getAttribute('title')
+            };
+        }
+        setLinks(`icon ${MARKED_ICON} fa-fw`, MARKED_TEXT, MARKED_TEXT, true);
     }
 
     function unmark() {
-        pending = null;
+        held = false;
         if (!marked) return;
-        const { link, icon, label, iconClass, labelText, title } = marked;
-        if (icon) icon.className = iconClass;
-        if (label) label.textContent = labelText;
-        if (title === null) link.removeAttribute('title');
-        else link.setAttribute('title', title);
-        link.classList.remove('ih-quote-marked');
+        const { iconClass, labelText, title } = marked;
+        setLinks(iconClass, labelText, title, false);
         marked = null;
+    }
+
+    function setLinks(iconClass, labelText, title, isMarked) {
+        findQuoteLinks(marked.post).forEach((link) => {
+            const icon = link.querySelector('i.icon');
+            const label = link.querySelector('span');
+            // only what differs: this runs on every selection change while dragging
+            if (icon && icon.className !== iconClass) icon.className = iconClass;
+            if (label && label.textContent !== labelText) label.textContent = labelText;
+            if (link.getAttribute('title') !== title) {
+                if (title === null) link.removeAttribute('title');
+                else link.setAttribute('title', title);
+            }
+            link.classList.toggle('ih-quote-marked', isMarked);
+        });
     }
 
     // "צוגעלייגט ✓" on the button for a moment, then it's the forum's own button again
     function showDone() {
         if (!marked) return;
+        held = false;
         doneUntil = Date.now() + DONE_MS;
-        if (marked.icon) marked.icon.className = 'icon fa-check fa-fw';
-        if (marked.label) marked.label.textContent = 'צוגעלייגט';
-        marked.link.setAttribute('title', 'צוגעלייגט');
+        setLinks('icon fa-check fa-fw', 'צוגעלייגט', 'צוגעלייגט', true);
         setTimeout(() => {
             doneUntil = 0;
             unmark();
@@ -2326,8 +3259,9 @@ input.ivr-zip { margin-inline-start: 6px; }
         }, DONE_MS);
     }
 
+    // The post the selection was started in (its anchor, which is the end when dragged upwards)
     function getQuotableContent(selection) {
-        const start = selection.getRangeAt(0).startContainer;
+        const start = selection.anchorNode;
         const element = start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement;
         if (element.closest('blockquote') || element.closest('#preview')) return null;
         return element.closest('.postbody .content');
@@ -2355,29 +3289,26 @@ input.ivr-zip { margin-inline-start: 6px; }
         const attributes = [`user_id=${userId}`, `time=${time}`, `post_id=${postId}`].filter((a) => !a.endsWith('='));
         const quote = `[quote="${username}" ${attributes.join(' ')}]\n${text}\n[/quote]`;
 
+        // Where the cursor was in the text, or else after the quotes already on top. On a line of its
+        // own with an empty line after it, as the forum's own quote button leaves it, and the cursor
+        // goes on the line after that
         const textarea = getTextarea();
-        let at, insert;
-        if (caret !== null) {
-            // On a line of its own, where the cursor was in the text
-            at = Math.min(caret, textarea.value.length);
-            const before = textarea.value.slice(0, at);
-            const after = textarea.value.slice(at);
-            insert = (before && !before.endsWith('\n') ? '\n' : '') + quote + (after && !after.startsWith('\n') ? '\n' : '');
-        } else {
-            at = endOfQuotesOnTop(textarea.value);
-            insert = at > 0 ? '\n' + quote : quote + '\n';
-        }
-        textarea.setRangeText(insert, at, at, 'end');
-        if (caret !== null) caret = at + insert.length;
+        const at = caret !== null ? Math.min(caret, textarea.value.length) : endOfQuotesOnTop(textarea.value);
+        const before = textarea.value.slice(0, at);
+        const after = textarea.value.slice(at);
+        const lead = before && !before.endsWith('\n') ? '\n' : '';
+        const trail = '\n\n'.slice(after.match(/^\n{0,2}/)[0].length);
+        textarea.setRangeText(lead + quote + trail, at, at, 'end');
+        const cursor = at + lead.length + quote.length + 2;
+        if (caret !== null) caret = cursor;
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        return at + insert.length;
+        return cursor;
     }
 
-    // Down to the reply box, ready to type right after the quote that was just added
+    // Down to the reply box, ready to type under the quote that was just added
     // (the "quoteJumpToReply" setting)
-    function goToReply(end) {
+    function goToReply(at) {
         const textarea = getTextarea();
-        const at = textarea.value[end] === '\n' ? end + 1 : end;
         textarea.focus({ preventScroll: true });
         textarea.setSelectionRange(at, at);
         caret = at;
@@ -2410,6 +3341,7 @@ input.ivr-zip { margin-inline-start: 6px; }
   // ====== v2 module: drafts.js ======
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'keepDrafts';
     const PREFIX = 'draft:';
@@ -2488,8 +3420,10 @@ input.ivr-zip { margin-inline-start: 6px; }
         bar.innerHTML = `
             <i class="icon fa-history fa-fw ih-draft-icon" aria-hidden="true"></i>
             <span class="ih-draft-text"><span class="ih-draft-when"></span><span class="ih-draft-words"></span></span>
-            <button type="button" class="button ih-draft-restore">צוריקשטעלן</button>
-            <button type="button" class="button button-secondary ih-draft-drop">אויסמעקן</button>`;
+            <span class="ih-draft-buttons">
+                <button type="button" class="button ih-draft-restore">צוריקשטעלן</button>
+                <button type="button" class="button button-secondary ih-draft-drop">אויסמעקן</button>
+            </span>`;
         bar.querySelector('.ih-draft-when').textContent = 'א נישט-געשיקטע תגובה פון ' + timeAgo(draft.savedAt);
         bar.querySelector('.ih-draft-words').textContent = firstWords(draft.text);
 
@@ -2603,7 +3537,7 @@ input.ivr-zip { margin-inline-start: 6px; }
         bar.className = 'ih-draft-bar ih-draft-missing';
         bar.innerHTML = `
             <i class="icon fa-paperclip fa-fw ih-draft-icon" aria-hidden="true"></i>
-            <span class="ih-draft-text">די עטעטשמענטס זענען שוין נישט דא, לייגט זיי צו נאכאמאל:<span class="ih-draft-words"></span></span>
+            <span class="ih-draft-text">די עטעטשמענטס זענען שוין נישט דא, לייג זיי צו נאכאמאל:<span class="ih-draft-words"></span></span>
             <button type="button" class="button button-secondary ih-draft-drop">אקעי</button>`;
         bar.querySelector('.ih-draft-words').textContent = names.join(', ');
         bar.querySelector('.ih-draft-drop').addEventListener('click', () => bar.remove());
@@ -2646,6 +3580,7 @@ input.ivr-zip { margin-inline-start: 6px; }
   // ====== v2 module: spoilers.js ======
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'spoilerPolish';
     const MAX_LINES = 3;
@@ -2677,9 +3612,22 @@ input.ivr-zip { margin-inline-start: 6px; }
             spoiler.classList.add('ih-spoiler-long');
         }
 
-        spoiler.tabIndex = 0;
-        spoiler.setAttribute('role', 'button');
-        spoiler.title = 'ספוילער';
+        const hideButton = document.createElement('button');
+        hideButton.type = 'button';
+        hideButton.className = 'ih-spoiler-hide';
+        hideButton.title = 'באהאלט צוריק דעם ספוילער';
+        hideButton.textContent = spoiler.classList.contains('ih-spoiler-inline') && !spoiler.classList.contains('ih-spoiler-long')
+            ? '▲'
+            : '▲ באהאלט';
+        spoiler.appendChild(hideButton);
+
+        const markHidden = () => {
+            spoiler.classList.add('ih-spoiler-hidden');
+            spoiler.tabIndex = 0;
+            spoiler.setAttribute('role', 'button');
+            spoiler.title = 'ספוילער';
+        };
+        markHidden();
 
         const reveal = (event) => {
             if (!spoiler.classList.contains('ih-spoiler-hidden')) return;
@@ -2694,7 +3642,19 @@ input.ivr-zip { margin-inline-start: 6px; }
 
         spoiler.addEventListener('click', reveal);
         spoiler.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' || event.key === ' ') reveal(event);
+            if (event.target === spoiler && (event.key === 'Enter' || event.key === ' ')) reveal(event);
+        });
+
+        hideButton.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (spoiler.classList.contains('ih-spoiler-long')) collapse(spoiler, markHidden);
+            else markHidden();
+            spoiler.focus({ preventScroll: true });
+            // a long spoiler shrinks back to 3 lines, so its top may now be above the screen
+            setTimeout(() => {
+                if (spoiler.getBoundingClientRect().top < 0) spoiler.scrollIntoView({ block: 'start', behavior: 'smooth' });
+            }, spoiler.classList.contains('ih-spoiler-long') ? EXPAND_MS : 0);
         });
     }
 
@@ -2742,6 +3702,17 @@ input.ivr-zip { margin-inline-start: 6px; }
         }, EXPAND_MS);
     }
 
+    function collapse(spoiler, markHidden) {
+        spoiler.style.overflow = 'hidden';
+        spoiler.style.maxHeight = spoiler.scrollHeight + 'px';
+        spoiler.offsetHeight; // start the transition from the full height
+        markHidden();
+        spoiler.style.maxHeight = '';
+        setTimeout(() => {
+            spoiler.style.overflow = '';
+        }, EXPAND_MS);
+    }
+
     init();
 })();
 
@@ -2749,6 +3720,7 @@ input.ivr-zip { margin-inline-start: 6px; }
   // ====== v2 module: profileCards.js ======
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const SETTING_KEY = 'profileCards';
     const SHOW_DELAY_MS = 800;
@@ -2766,6 +3738,9 @@ input.ivr-zip { margin-inline-start: 6px; }
     let hoveredLink = null;
     let showTimeout;
     let hideTimeout;
+    let scrolledAt = 0;
+    // A name that slides under a still mouse while the page scrolls isn't the mouse resting on it
+    const SCROLL_QUIET_MS = 400;
 
     function init() {
         if (!chrome.storage || !chrome.storage.local) return;
@@ -2783,6 +3758,7 @@ input.ivr-zip { margin-inline-start: 6px; }
             }
             const link = event.target.closest(PROFILE_LINK);
             if (!link || link.querySelector('img')) return;
+            if (Date.now() - scrolledAt < SCROLL_QUIET_MS) return;
 
             clearTimeout(hideTimeout);
             if (link === hoveredLink) return;
@@ -2803,6 +3779,15 @@ input.ivr-zip { margin-inline-start: 6px; }
             clearTimeout(hideTimeout);
             hideTimeout = setTimeout(hideCard, HIDE_DELAY_MS);
         });
+
+        // The page scrolling (not the signature inside the card, its scroll doesn't reach the
+        // window): a card about to open doesn't, and an open one closes. Otherwise a card opened
+        // under the mouse as names slid by, and over its signature the page stopped scrolling
+        window.addEventListener('scroll', () => {
+            scrolledAt = Date.now();
+            clearTimeout(showTimeout);
+            if (card || hoveredLink) hideCard();
+        }, { passive: true });
     }
 
     function hideCard() {
@@ -3069,7 +4054,7 @@ input.ivr-zip { margin-inline-start: 6px; }
 // is its own step, and Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z, and the right-click
 // menu) plus two toolbar buttons walk through it.
 //
-// Runs in the page (injected by contentScript.js) so it can see the forum's own
+// Runs in the page (a MAIN world content script) so it can see the forum's own
 // writes to the textarea.
 
 (function () {
@@ -3086,14 +4071,15 @@ input.ivr-zip { margin-inline-start: 6px; }
     const valueProp = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
 
     function isEnabled() {
-        const settings = document.getElementById('iveltHelperSettings');
         // On unless the user turned it off in the extension settings
-        return !settings || settings.getAttribute('data-editor-undo') !== 'false';
+        return iveltSetting('editorUndo') !== false;
     }
 
     // The forum uses the ABBC3 toolbar and hides phpBB's own #format-buttons
     function findToolbar(scope) {
-        const isVisible = (node) => node && node.getClientRects().length > 0;
+        // a row on a phone has no box of its own (display:contents, css/editorToolbar.css): its buttons do
+        const isVisible = (node) => node && (node.getClientRects().length > 0 ||
+            Array.from(node.children).some((child) => child.getClientRects().length > 0));
         const rows = Array.from(scope.querySelectorAll('#abbc3_buttons .abbc3_buttons_row')).filter(isVisible);
         if (rows.length) return { row: rows[0], abbc3: true };
         const stock = scope.querySelector('#format-buttons');
@@ -3296,13 +4282,7 @@ input.ivr-zip { margin-inline-start: 6px; }
         document.querySelectorAll('textarea[name="message"]').forEach(attach);
     }
 
-    // The settings element is added by settingsHandler.js once storage answers,
-    // which may be a moment after this script runs
-    let tries = 0;
-    (function waitForSettings() {
-        if (document.getElementById('iveltHelperSettings') || ++tries > 20) start();
-        else setTimeout(waitForSettings, 100);
-    })();
+    whenIveltSettingsReady(start);
 }());
 
 
@@ -3329,6 +4309,7 @@ input.ivr-zip { margin-inline-start: 6px; }
 
 (function () {
     'use strict';
+    if (!document.getElementById('page-body')) return; // not the forum, e.g. Cloudflare's check page
 
     const RESIZE_KEY = 'imageResizer';
     const PASTE_KEY = 'pasteImages';
@@ -3508,7 +4489,7 @@ input.ivr-zip { margin-inline-start: 6px; }
             cleanups.push(() => target.removeEventListener(type, handler, capture));
         }
 
-        const fullMessage = `עס מעג זיין מאקסימום ${MAX_ATTACHMENTS} אטעטשמענטס. מעקט אויס איינס איידער איר לייגט צו נאך.`;
+        const fullMessage = `עס מעג זיין מאקסימום ${MAX_ATTACHMENTS} עטעטשמענטס. מעק אויס איינס איידער דו לייגסט צו נאך.`;
 
         // Opens the attachments tab when the uploader isn't there yet, and waits for it
         async function ensureAttachmentInput() {
@@ -3520,7 +4501,7 @@ input.ivr-zip { margin-inline-start: 6px; }
 
             const until = Date.now() + INPUT_WAIT_MS;
             while (!(input = findAttachmentInput()) && Date.now() < until) await delay(100);
-            if (!input) throw new Error('קען נישט געפינען וואו מען לייגט צו אטעטשמענטס.');
+            if (!input) throw new Error('קען נישט געפינען וואו מען לייגט צו עטעטשמענטס.');
             return input;
         }
 
@@ -3562,9 +4543,9 @@ input.ivr-zip { margin-inline-start: 6px; }
             // has to start with Yiddish - a line starting with "OK" comes out scrambled.
             if (resize && files.length > slots) {
                 const zip = confirm(
-                    `איר האט אויסגעקליבן ${files.length} פיילס, אבער עס איז נאר דא פלאץ פאר ${plural(slots, 'אטעטשמענט', 'אטעטשמענטס')}.\n\n` +
-                    `• דרוקט OK צו לייגן זיי אלע אריין אין איין ZIP פייל (די בילדער ווערן פארקלענערט אז עס זאל אריינפאסן)\n` +
-                    `• דרוקט Cancel צו צולייגן נאר די ערשטע ${slots}`
+                    `דו האסט אויסגעקליבן ${files.length} פיילס, אבער עס איז נאר דא פלאץ פאר ${plural(slots, 'עטעטשמענט', 'עטעטשמענטס')}.\n\n` +
+                    `• דרוק OK צו לייגן זיי אלע אריין אין איין ZIP פייל (די בילדער ווערן פארקלענערט אז עס זאל אריינפאסן)\n` +
+                    `• דרוק Cancel צו צולייגן נאר די ערשטע ${slots}`
                 );
                 if (zip) {
                     await zipAndAttach(files.map(f => ({ path: f.name, file: f })), 'files-' + new Date().toLocaleDateString('sv'));
@@ -3586,8 +4567,8 @@ input.ivr-zip { margin-inline-start: 6px; }
             }
             if (animated.length) {
                 const ok = confirm(
-                    `${plural(animated.length, 'באוועגלעכער בילד איז', 'באוועגלעכע בילדער זענען')} צו גרויס, אדער אין א פארמאט וואס דער פארום נעמט נישט.\n\n` +
-                    `פארקלענערן מאכט עס א שטילע בילד, און די באוועגונג גייט פארלוירן.\n\n` +
+                    `${plural(animated.length, 'רוקעדיגע בילד (GIF) איז', 'רוקעדיגע בילדער (GIF) זענען')} צו גרויס, אדער אין א פארמאט וואס דער פארום נעמט נישט.\n\n` +
+                    `נאכן פארקלענערן רוקט עס זיך מער נישט.\n\n` +
                     `פארקלענערן סיי ווי? (Cancel לאזט עס אויס)`
                 );
                 if (!ok) files = files.filter(f => !animated.includes(f));
@@ -3818,7 +4799,7 @@ input.ivr-zip { margin-inline-start: 6px; }
         zipButton.type = 'button';
         // The page is right-to-left, so the arrow has to point left to read "folder to ZIP"
         zipButton.value = '🗂️ פאלדער ← ZIP';
-        zipButton.title = 'קלייבט אויס א פאלדער, און ער ווערט צוגעלייגט אלס איין ZIP פייל';
+        zipButton.title = 'קלייב אויס א פאלדער, און ער ווערט צוגעלייגט אלס איין ZIP פייל';
 
         // Without the old floating button nothing shows that big images are fine to add,
         // so say so right after the forum's own "...ביז: 400 KiB." line. The limit itself
@@ -3920,7 +4901,7 @@ input.ivr-zip { margin-inline-start: 6px; }
 
             const sourceBytes = entries.reduce((sum, e) => sum + e.file.size, 0);
             if (sourceBytes > ZIP_SOURCE_LIMIT) {
-                showStatus(`דער פאלדער איז ${formatSize(sourceBytes)} - פיל צו גרויס פאר איין אטעטשמענט.`, 'error', HOLD_STATUS_MS * 2);
+                showStatus(`דער פאלדער איז ${formatSize(sourceBytes)} - פיל צו גרויס פאר איין עטעטשמענט.`, 'error', HOLD_STATUS_MS * 2);
                 return;
             }
 
@@ -4386,6 +5367,288 @@ input.ivr-zip { margin-inline-start: 6px; }
 })();
 
 
+  // ====== v2 module: stickyHeader.js ======
+// Frozen header (off by default): once the forum's navbar (quick links, notifications, the user's
+// menu and the breadcrumbs) scrolls past the top, it stays at the top of the window, without the big
+// header with the logo and the search boxes above it. The navbar's search icon, which only the phone
+// layout shows, shows on the desktop too while the bar is frozen, and opens the search bar of
+// js/addGoogleSearch.js inside it. css/stickyHeader.css has the look
+(function(){
+	const navbar = document.querySelector('#page-header > .navbar');
+	if (!navbar) return; // not the forum, e.g. Cloudflare's check page
+
+	chrome.storage.local.get(['stickyHeader'], function(items){
+		if (items.stickyHeader !== true) return;
+
+		const root = document.documentElement;
+		root.classList.add('ih-sticky-header');
+
+		// Takes the navbar's place while it's frozen, so the page under it doesn't jump up.
+		// Also tells where the navbar's top is, and how wide it is in the page
+		const spot = document.createElement('div');
+		spot.className = 'ih-sticky-header-spot';
+		navbar.before(spot);
+
+		let stuck = false;
+
+		const update = () => {
+			const spotRect = spot.getBoundingClientRect();
+			const shouldStick = spotRect.top < 0;
+
+			if (shouldStick !== stuck) {
+				stuck = shouldStick;
+				// The navbar's height before it leaves, so the spot keeps the page in place
+				spot.style.height = stuck ? `${navbar.offsetHeight}px` : '';
+				root.classList.toggle('ih-header-stuck', stuck);
+				if (!stuck) {
+					navbar.style.left = navbar.style.width = '';
+					closeSearchBar();
+				}
+			}
+
+			if (stuck) {
+				navbar.style.left = `${spotRect.left}px`;
+				navbar.style.width = `${spotRect.width}px`;
+			}
+			// Post buttons kept on screen (stickyPostButtons) and a jump to a post stay under it
+			root.style.setProperty('--ih-header-height', `${stuck ? navbar.offsetHeight : 0}px`);
+		};
+
+		// On the desktop the search bar is only there while frozen: closed when the bar comes back
+		// into its place, where the forum's own search boxes are above it
+		const closeSearchBar = () => {
+			const bar = document.getElementById('ih-mobile-search');
+			const icon = navbar.querySelector('.responsive-search > a');
+			if (bar && !bar.hidden && window.matchMedia('(min-width: 701px)').matches) {
+				bar.hidden = true;
+				icon?.setAttribute('aria-expanded', 'false');
+			}
+		};
+
+		window.addEventListener('scroll', update, { passive: true });
+		window.addEventListener('resize', update);
+		// The navbar's height changes when the search bar opens or a row wraps
+		new ResizeObserver(update).observe(navbar);
+		update();
+
+		// Opened at a post (#p123): the browser jumped there before the bar froze, so the post's
+		// top is under it now. Once more, now that scroll-padding-top leaves room for it
+		const target = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+		if (stuck && target) {
+			target.scrollIntoView();
+		}
+	});
+})();
+
+
+  // ====== v2 module: mobileLinkButton.js ======
+// The link button in the post editor, on a phone or tablet
+//
+// The forum's ABBC3 toolbar opens a small window for the link (the address, and words to show
+// instead of it) only on a computer: bbspecial('url') checks phpbb.isTouch and on a touch screen
+// just adds an empty [url][/url], so tapping the button looks like it does nothing. ABBC3 turned
+// the window off there because it's 500px wide and doesn't fit a phone; css/mobileLinkButton.css
+// makes it fit, and this opens it on a touch screen too. Words that were selected become the
+// link's words, and the link replaces them.
+//
+// Runs in the page (a MAIN world content script) to reach the forum's bbspecial and bbwizard.
+
+(function () {
+    'use strict';
+
+    // Where ABBC3 itself loads the window from, next to posting.php / ucp.php
+    const WIZARD_URL = location.pathname.replace(/[^/]*$/, '') + 'app.php/wizard/bbcode/url';
+    const WAIT_MS = 10000;
+
+    // The words selected in the reply box when the window was opened: { textarea, start, end, text }
+    let pending = null;
+
+    function getTextarea() {
+        try {
+            return document.forms[window.form_name].elements[window.text_name];
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function isTouch() {
+        return !!(window.phpbb && window.phpbb.isTouch);
+    }
+
+    function install() {
+        const original = window.bbspecial;
+        if (typeof original !== 'function' || typeof window.bbwizard !== 'function') return;
+        if (original.ivhLinkButton || !document.getElementById('bbcode_wizard')) return;
+
+        const wrapped = function (bbcode) {
+            if (bbcode === 'url' && isTouch() && getTextarea()) {
+                openLinkWindow();
+                return;
+            }
+            return original.apply(this, arguments);
+        };
+        wrapped.ivhLinkButton = true;
+        window.bbspecial = wrapped;
+
+        // Before ABBC3's own handler: with selected words, put the link in their place ourselves
+        // (ABBC3 would add it before them and keep them)
+        document.addEventListener('click', onSubmit, true);
+    }
+
+    function openLinkWindow() {
+        const textarea = getTextarea();
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const text = textarea.value.slice(start, end);
+        pending = text ? { textarea, start, end, text } : null;
+
+        window.bbwizard(WIZARD_URL, 'url');
+        whenLoaded((link, description) => {
+            if (pending && !description.value) description.value = pending.text;
+            link.focus();
+        });
+    }
+
+    // ABBC3 loads the window's fields with AJAX
+    function whenLoaded(callback) {
+        const wizard = document.getElementById('bbcode_wizard');
+        const find = () => {
+            const link = document.getElementById('bbcode_wizard_link');
+            const description = document.getElementById('bbcode_wizard_description');
+            return link && description ? [link, description] : null;
+        };
+        const found = find();
+        if (found) {
+            callback(...found);
+            return;
+        }
+        const observer = new MutationObserver(() => {
+            const fields = find();
+            if (!fields) return;
+            observer.disconnect();
+            callback(...fields);
+        });
+        observer.observe(wizard, { childList: true, subtree: true });
+        setTimeout(() => observer.disconnect(), WAIT_MS);
+    }
+
+    function onSubmit(event) {
+        const button = event.target.closest && event.target.closest('#bbcode_wizard_submit');
+        if (!button || !pending) return;
+
+        const { textarea, start, end, text } = pending;
+        pending = null;
+        // Only if the selected words are still there as they were
+        if (textarea.value.slice(start, end) !== text) return;
+
+        const link = document.getElementById('bbcode_wizard_link').value;
+        const description = document.getElementById('bbcode_wizard_description').value;
+        // The same BBCode ABBC3 makes
+        const bbcode = description ? '[url=' + link + ']' + description + '[/url]' : '[url]' + link + '[/url]';
+
+        event.preventDefault();
+        event.stopPropagation();
+        textarea.focus();
+        textarea.setRangeText(bbcode, start, end, 'end');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+
+        // Close it the way ABBC3 does
+        const cancel = document.getElementById('bbcode_wizard_cancel');
+        if (cancel) cancel.click();
+        textarea.focus();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', install);
+    } else {
+        install();
+    }
+})();
+
+
+  // ====== v2 module: pmMentions.js ======
+// Mentions in a private message
+//
+// Sending a PM from a post (the post's PM button, or the extension's PM button on a phone)
+// fills in the post as a quote, and a mention in it comes along as the mention add-on's tag,
+// [smention u=<user id>]name[/smention]. That tag isn't allowed in private messages, so the
+// forum refuses to send ("you can't use the following BBCode: [smention]"). Here the tag
+// becomes BBCode that PMs allow and that looks like a mention: a link to the user's profile,
+// in bold and in the mention's blue. The link goes by the user ID (it stays right if the user is
+// renamed); a tag without one links by name. With the extension, js/mentionLinks.js shows such
+// a link as a real mention again, so it takes the theme's mention color too.
+//
+// Done when the PM editor opens, and again just before it's sent or previewed (send,
+// preview and Ctrl+Enter all submit the form), for a mention pasted in later.
+//
+// Runs as a content script (isolated world) on ucp.php.
+
+(function () {
+    'use strict';
+
+    const params = new URLSearchParams(location.search);
+    if (!/^(ucp_)?pm$/.test(params.get('i') || '')) return;
+
+    const MENTION_COLOR = '#115098'; // the forum's .mention color; js/mentionLinks.js looks for it
+    const MENTION_TAG = /\[(s?mention)\b([^\]]*)\]([\s\S]*?)\[\/\1\]/gi;
+
+    function profileUrl(attrs, name) {
+        const base = location.origin + '/forum/memberlist.php?mode=viewprofile&';
+        const id = /\bu\s*=\s*["']?(\d+)/i.exec(attrs);
+        return id ? base + 'u=' + id[1] : base + 'un=' + encodeURIComponent(name);
+    }
+
+    function convert(text) {
+        return text.replace(MENTION_TAG, (whole, tag, attrs, inner) => {
+            const name = inner.trim().replace(/^@/, '');
+            if (!name) return inner;
+            // the shown name without [ or ], which would break the BBCode around it (the link keeps
+            // the whole name). The color inside the link, or the link's own color wins
+            const shown = name.replace(/[[\]]/g, '');
+            return `[url=${profileUrl(attrs, name)}][color=${MENTION_COLOR}][b]@${shown}[/b][/color][/url]`;
+        });
+    }
+
+    function convertEditor(textarea) {
+        if (!textarea) return;
+        const converted = convert(textarea.value);
+        if (converted === textarea.value) return;
+        textarea.value = converted;
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    const form = document.getElementById('postform');
+    if (!form) return;
+    convertEditor(form.querySelector('#message'));
+
+    // Capture phase, so it runs before anything else that handles the submit
+    document.addEventListener('submit', (e) => {
+        if (e.target === form) convertEditor(form.querySelector('#message'));
+    }, true);
+})();
+
+
+  // ====== v2 module: replyCaretEnd.js ======
+// Reply with a quote: the text cursor starts after the quote, not before it.
+//
+// The forum fills the reply box with the quoted post but leaves the cursor at
+// the very start. Anything put in before the user clicks into the box, like a
+// file link from the uploader, "place inline" for an attachment, a smiley or a
+// BBCode button, then lands above the quote. Moving the cursor to the end
+// (without focusing the box, so the page doesn't jump) puts it after the quote.
+
+(function () {
+    'use strict';
+    const textarea = document.querySelector('#message-box textarea');
+    if (!textarea || !textarea.value.trim()) return;
+    // the user (or the forum) already put the cursor somewhere
+    if (textarea.selectionStart !== 0 || textarea.selectionEnd !== 0) return;
+
+    const end = textarea.value.length;
+    textarea.setSelectionRange(end, end);
+})();
+
+
   // -- Settings UI ------------------------------------------------------------
   function createSettingsPanel() {
     if (document.getElementById('ivelt-helper-settings')) return;
@@ -4419,6 +5682,20 @@ input.ivr-zip { margin-inline-start: 6px; }
       imageResizer: 'פארקלענערט בילדער אויטאמאטיש + פאלדער ZIP',
       pasteImages: 'איינלייגן בילדער גלייך אין פאסט (פעסט)',
       openAttachmentsTab: 'רעדאקטאר עפנט אויף אטעטשמענטס טאב',
+      quoteSourceLink: 'ביים ציטירן אין אנדערע אשכול, א לינק צו דער ציטירטער תגובה',
+      stickyHeader: 'ווייז די אויבערשטע שורה (שנעלע לינקס, נאטיפיקאציעס און זוכן) די גאנצע צייט',
+      compactQuotesMobile: 'אויף א שמאלע סקרין/פאון, ווייז ציטאטן אן דעם ליידיגע פלאץ אין די זייטן',
+      olderNotifsPlus: 'ווייז עלטערע אומגעליינטע נאטיפיקאציעס באזונדער, אין א גרויען "+N"',
+      splitQuotedNotifs: 'צוטייל ציטירטע מעלדונגען',
+      splitLikedNotifs: 'צוטייל באדאנקטע מעלדונגען',
+      splitMentionedNotifs: 'צוטייל דערמאנטע מעלדונגען',
+      splitPmNotifs: 'צוטייל פריוואטע מעסעדזשעס מעלדונגען',
+      printShowLikes: 'ביים פרינטן, ווייז אונטער יעדע תגובה די לייקס',
+      printLikesStyle: 'וואס צו ווייזן',
+    };
+    const selectOptions = {
+      quoteSourceLink: { topic: 'אויבן: "קעפל" פונעם אשכול', source: 'אונטן: "מקור"', both: 'ביידע', none: 'קיין לינק' },
+      printLikesStyle: { names: 'ווער עס האט באדאנקט (מיט די נעמען)', count: 'נאר וויפיל מאל באדאנקט' },
     };
     settings = storage.getAll();
     let html = '<strong style="display:block;margin-bottom:8px;">Ivelt Helper v2 סעטטינגס</strong>';
@@ -4427,14 +5704,20 @@ input.ivr-zip { margin-inline-start: 6px; }
       if (isBool) {
         html += `<label style="display:block;margin:6px 0;cursor:pointer;"><input type="checkbox" data-key="${key}" ${settings[key] ? 'checked' : ''}> ${labels[key] || key}</label>`;
       } else if (key !== 'forceUpdateTopicMapCache') {
-        html += `<label style="display:block;margin:6px 0;">${labels[key] || key}<br><input type="number" data-key="${key}" value="${settings[key]}" style="width:100px;"></label>`;
+        if (selectOptions[key]) {
+          const opts = Object.entries(selectOptions[key]).map(([v, l]) =>
+            `<option value="${v}" ${settings[key] === v ? 'selected' : ''}>${l}</option>`).join('');
+          html += `<label style="display:block;margin:6px 0;">${labels[key] || key}<br><select data-key="${key}">${opts}</select></label>`;
+        } else {
+          html += `<label style="display:block;margin:6px 0;">${labels[key] || key}<br><input type="number" data-key="${key}" value="${settings[key]}" style="width:100px;"></label>`;
+        }
       }
     });
     html += '<label style="display:block;margin:6px 0;cursor:pointer;"><input type="checkbox" id="ivelt-force-refresh"> ריפרעש קאמענטארן אשכול דאטאבעיס יעצט</label>';
     html += '<button id="ivelt-helper-settings-close" style="margin-top:8px;padding:4px 10px;">סטאר</button>';
     panel.innerHTML = html;
     document.body.appendChild(panel);
-    panel.querySelectorAll('input[data-key]').forEach((input) => {
+    panel.querySelectorAll('input[data-key], select[data-key]').forEach((input) => {
       input.addEventListener('change', function () {
         const key = this.dataset.key;
         const val = this.type === 'checkbox' ? this.checked : this.value;
